@@ -16,7 +16,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { useBlocker, useNavigate, useParams } from "react-router";
+import {
+  NavigationType,
+  useBlocker,
+  useNavigate,
+  useParams,
+} from "react-router";
 import type {
   CollectionConfig,
   EditorSection,
@@ -947,22 +952,42 @@ type Slugs = ReturnType<typeof useSlug>;
 const EDITOR_MOVE = { editorMove: true };
 
 /**
+ * Whether the editor is still open, read as a save or delete finishes: one
+ * left while it ran has nowhere to move, and must not take the page now
+ * open, or that page's own unsaved changes, away.
+ */
+function useStillOpen() {
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  return open;
+}
+
+/**
  * Asks before the page is left while `unsaved`: the browser asks when the
  * tab is closed or reloaded, and the returned blocker, shown as a dialog,
  * when a link in the panel, or Back, would leave the entry.
  */
 function useLeaveWarning(unsaved: boolean) {
   const blocker = useBlocker(
-    ({ currentLocation: from, nextLocation: to }) =>
+    ({ currentLocation: from, nextLocation: to, historyAction }) =>
       unsaved &&
-      (to.state as typeof EDITOR_MOVE | null)?.editorMove !== true &&
+      // Back and Forward bring back the state an entry was opened with, an
+      // editor move's included, so only a move made now goes unasked.
+      (historyAction === NavigationType.Pop ||
+        (to.state as typeof EDITOR_MOVE | null)?.editorMove !== true) &&
       (from.pathname !== to.pathname || from.search !== to.search),
   );
-  // Saved, or put back as it was, while the dialog was open.
-  const { state, reset } = blocker;
+  // Saved while the dialog was open: nothing is left to ask about, so go
+  // where the click asked to.
+  const { state, proceed } = blocker;
   useEffect(() => {
-    if (state === "blocked" && !unsaved) reset?.();
-  }, [state, reset, unsaved]);
+    if (state === "blocked" && !unsaved) proceed?.();
+  }, [state, proceed, unsaved]);
   useEffect(() => {
     if (!unsaved) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -1011,6 +1036,7 @@ function useSave({
 }) {
   const { api, client, config } = useVestry();
   const navigate = useNavigate();
+  const open = useStillOpen();
   const toast = useToast();
   const qc = useQueryClient();
   const { finalSlug, renaming } = slugs;
@@ -1074,6 +1100,8 @@ function useSave({
       if (!isNew)
         qc.removeQueries({ queryKey: ["entry", collectionKey, slug] });
       qc.removeQueries({ queryKey: ["entry", collectionKey, res.slug] });
+      // Left while it saved: no editor to move, and no draft to hand on.
+      if (!open.current) return;
       const draft = doc.leftover(res.sent, slugs.latestTyped());
       // Its references to itself follow the rename, as the saved ones did.
       if (draft?.data && !isNew)
@@ -1137,6 +1165,7 @@ function useSave({
 function useRemove(collectionKey: string, slug: string | null) {
   const { api } = useVestry();
   const navigate = useNavigate();
+  const open = useStillOpen();
   const toast = useToast();
   const qc = useQueryClient();
   return useMutation({
@@ -1146,7 +1175,12 @@ function useRemove(collectionKey: string, slug: string | null) {
       void qc.invalidateQueries({ queryKey: ["entries", collectionKey] });
       // Not to be opened again from the cache.
       qc.removeQueries({ queryKey: ["entry", collectionKey, slug] });
-      void navigate(`/collections/${collectionKey}`, { state: EDITOR_MOVE });
+      // In place of the entry, which Back would find gone.
+      if (open.current)
+        void navigate(`/collections/${collectionKey}`, {
+          replace: true,
+          state: EDITOR_MOVE,
+        });
     },
     onError: (e) => toast("error", e.message),
   });

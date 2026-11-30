@@ -827,6 +827,95 @@ describe("leaving an entry", () => {
     );
     expect(screen.queryByText("Leave without saving?")).toBeNull();
   });
+
+  it("asks first when Back returns to where a delete went", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/authors/bob", files });
+    await screen.findByDisplayValue("Bob");
+    await user.click(screen.getByTitle("Delete"));
+    const confirm = await screen.findByRole("dialog");
+    await within(confirm).findByText(/will be removed/);
+    await user.click(within(confirm).getByText("Delete"));
+    await screen.findByText("Entry deleted");
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/authors"),
+    );
+    await user.click(await screen.findByText("Ann"));
+    await screen.findByDisplayValue("Ann");
+    await user.type(titleInput(), "!");
+    // The list's history entry holds the delete's move, which is no reason
+    // to leave this entry's changes unasked.
+    act(() => window.history.back());
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Leave without saving?");
+    await user.click(within(dialog).getByText("Cancel"));
+    expect(window.location.pathname).toBe("/admin/collections/authors/ann");
+    expect(titleInput().value).toBe("Ann!");
+  });
+
+  it("goes where it was asked to when a save finishes while it asks", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/posts/hello", files });
+    await screen.findByDisplayValue("Hello");
+    await user.type(titleInput(), "!");
+    const release = holdRequests("PUT");
+    fireEvent.click(saveButton());
+    await user.click(postsLink());
+    await screen.findByRole("dialog");
+    release();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/posts"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("leaves no way Back to an entry it deleted", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/posts", files });
+    await user.click(await screen.findByText("Hello"));
+    await screen.findByDisplayValue("Hello");
+    const before = window.history.length;
+    await user.click(screen.getByTitle("Delete"));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByText("Delete"),
+    );
+    await screen.findByText("Entry deleted");
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/posts"),
+    );
+    // The list took the entry's place rather than going on top of it.
+    expect(window.history.length).toBe(before);
+  });
+
+  it("stays on the page it went to when a save finishes after", async () => {
+    const user = userEvent.setup();
+    const { root } = await openPanel(config, {
+      url: "/collections/posts/new",
+      files,
+    });
+    await screen.findByText("New post");
+    fireEvent.change(titleInput(), { target: { value: "First" } });
+    const release = holdRequests("POST");
+    fireEvent.click(saveButton());
+    await user.click(postsLink());
+    await user.click(
+      within(await screen.findByRole("dialog")).getByText("Leave"),
+    );
+    await user.click(await screen.findByText("Hello"));
+    await screen.findByDisplayValue("Hello");
+    await user.type(titleInput(), "!");
+    release();
+    await screen.findByText("Saved to disk");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The entry was created, but the editor it was saved from is gone, so
+    // nothing takes this one, or its changes, away.
+    expect(window.location.pathname).toBe("/admin/collections/posts/hello");
+    expect(titleInput().value).toBe("Hello!");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await read(root, "src/content/posts/first.md")).toContain(
+      "title: First",
+    );
+  });
 });
 
 describe("a fixed slug", () => {
