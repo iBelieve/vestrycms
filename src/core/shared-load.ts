@@ -35,18 +35,33 @@ export function joinWhileYoung<T>(
 
 /**
  * `promise`'s outcome, unless it has not settled within `ms`: then
- * `fallback()`'s.
+ * `fallback()`'s. A value `promise` gives while the fallback is still
+ * running is taken, being as good, but its failure is not: the caller has
+ * stopped waiting for it, and its own load may yet succeed.
  */
 function settleWithin<T>(
   promise: Promise<T>,
   ms: number,
   fallback: () => Promise<T>,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<T>((resolve, reject) => {
-    timer = setTimeout(() => {
-      fallback().then(resolve, reject);
+  return new Promise<T>((resolve, reject) => {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      // A fallback that throws rather than rejecting must still settle
+      // this, or the caller would wait for good.
+      new Promise<T>((r) => r(fallback())).then(resolve, reject);
     }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (e: unknown) => {
+        if (late) return;
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
   });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }

@@ -355,8 +355,9 @@ export type VestryAuth = ReturnType<typeof createVestryAuth>;
  * Runs Better Auth's migrations, and says whether the tables are now
  * current: not with changes left to make by hand (including columns the
  * schema doesn't know that inserts would still have to fill), nor when
- * another isolate was creating the same tables at the same moment, since
- * its run may still have the rest to create (and may not live to).
+ * another run (in another isolate, or one this isolate stopped waiting
+ * for) was changing the same tables at the same moment, since it may still
+ * have the rest to do (and may not live to).
  */
 async function runAuthMigrations(options: BetterAuthOptions): Promise<boolean> {
   // Only loaded when the schema may need work.
@@ -375,9 +376,10 @@ async function runAuthMigrations(options: BetterAuthOptions): Promise<boolean> {
   try {
     await runMigrations();
   } catch (e) {
-    // Another isolate created the same table or index a moment earlier.
-    if (!/already exists/i.test(e instanceof Error ? e.message : String(e)))
-      throw e;
+    // Another run created the same table or index, or added the same
+    // column ("duplicate column name" in SQLite and D1), a moment earlier.
+    const message = e instanceof Error ? e.message : String(e);
+    if (!/already exists|duplicate column/i.test(message)) throw e;
     return false;
   }
   return !manual.length;

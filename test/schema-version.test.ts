@@ -112,6 +112,31 @@ describe("the auth schema's version", () => {
     expect(next.queries.some((q) => /^create table/i.test(q))).toBe(true);
   });
 
+  it("records no version when another run added the same column first", async () => {
+    const file = newFile();
+    await auth(isolate(file).db).ensureMigrated();
+    const setup = open(file);
+    setup.exec(`ALTER TABLE "site_user" DROP COLUMN "lastLoginAt"`);
+    setup.exec(`DELETE FROM "site_vestrySchema"`);
+
+    // Another run adds the column a moment before this one does.
+    const { db } = isolate(file);
+    const prepare = db.prepare.bind(db);
+    let raced = false;
+    db.prepare = (sql: string) => {
+      if (!raced && /^alter table .* add column/i.test(sql)) {
+        raced = true;
+        throw new Error("duplicate column name: lastLoginAt");
+      }
+      return prepare(sql);
+    };
+    await auth(db).ensureMigrated();
+    expect(raced).toBe(true);
+    expect(setup.prepare(`SELECT name FROM "site_vestrySchema"`).all()).toEqual(
+      [],
+    );
+  });
+
   it("checks in full again when the version is missing or differs", async () => {
     const file = newFile();
     await auth(isolate(file).db).ensureMigrated();

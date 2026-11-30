@@ -40,7 +40,7 @@ const tokenCache = new Map<string, CacheEntry>();
  * Returns a provider that mints (and caches) installation tokens for the
  * app. Concurrent callers share one in-flight mint while it is young (on a
  * Worker, a mint whose request was cancelled never settles, so a caller
- * that has waited `SHARED_LOAD_MS` for it mints again); a failed mint is
+ * still waiting once it is `SHARED_LOAD_MS` old mints again); a failed mint is
  * forgotten so the next caller retries; tokens are renewed a minute early.
  */
 export function installationTokenProvider(
