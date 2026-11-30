@@ -840,7 +840,10 @@ describe("leaving an entry", () => {
     await waitFor(() =>
       expect(window.location.pathname).toBe("/admin/collections/authors"),
     );
-    await user.click(await screen.findByText("Ann"));
+    // Once the list no longer has Bob, whose row it would otherwise
+    // replace under the click.
+    await waitFor(() => expect(screen.queryByText("Bob")).toBeNull());
+    await user.click(screen.getByText("Ann"));
     await screen.findByDisplayValue("Ann");
     await user.type(titleInput(), "!");
     // The list's history entry holds the delete's move, which is no reason
