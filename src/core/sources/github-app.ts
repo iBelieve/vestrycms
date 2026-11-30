@@ -5,6 +5,7 @@
  * only, so it works in workerd as well as Node.
  */
 import { KeyError, signJwt } from "../jwt.js";
+import { joinWhileYoung } from "../shared-load.js";
 import { SourceError } from "../source.js";
 
 export interface GitHubAppCredentials {
@@ -26,8 +27,10 @@ interface CachedToken {
 }
 
 interface CacheEntry {
-  /** Infinity while the mint is in flight, so concurrent callers share it. */
+  /** Infinity while the mint is in flight. */
   expiresAt: number;
+  /** When the mint started. */
+  started: number;
   promise: Promise<CachedToken>;
 }
 
@@ -35,27 +38,38 @@ const tokenCache = new Map<string, CacheEntry>();
 
 /**
  * Returns a provider that mints (and caches) installation tokens for the
- * app. Concurrent callers share one in-flight mint; a failed mint is
+ * app. Concurrent callers share one in-flight mint while it is young (on a
+ * Worker, a mint whose request was cancelled never settles, so a caller
+ * that has waited `SHARED_LOAD_MS` for it mints again); a failed mint is
  * forgotten so the next caller retries; tokens are renewed a minute early.
  */
 export function installationTokenProvider(
   creds: GitHubAppCredentials,
 ): TokenProvider {
   const cacheKey = `${creds.apiBase ?? ""}|${creds.appId}:${creds.installationId}`;
-  const provider = async () => {
+  /** The cached token, a young mint's, or a new mint's. */
+  const get = (): Promise<CachedToken> => {
     const entry = tokenCache.get(cacheKey);
-    if (entry && entry.expiresAt - Date.now() > 60_000) {
-      return (await entry.promise).token;
-    }
+    if (entry?.expiresAt === Infinity)
+      return joinWhileYoung(entry, () =>
+        tokenCache.get(cacheKey) === entry ? mint() : get(),
+      );
+    if (entry && entry.expiresAt - Date.now() > 60_000) return entry.promise;
+    return mint();
+  };
+  const provider = async () => (await get()).token;
+  /** Starts a mint, cached for everyone. */
+  const mint = async (): Promise<CachedToken> => {
     const fresh: CacheEntry = {
       expiresAt: Infinity,
+      started: Date.now(),
       promise: mintInstallationToken(creds),
     };
     tokenCache.set(cacheKey, fresh);
     try {
       const minted = await fresh.promise;
       fresh.expiresAt = minted.expiresAt;
-      return minted.token;
+      return minted;
     } catch (e) {
       if (tokenCache.get(cacheKey) === fresh) tokenCache.delete(cacheKey);
       throw e;

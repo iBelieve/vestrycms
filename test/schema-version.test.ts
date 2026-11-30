@@ -176,6 +176,34 @@ describe("the auth schema's version", () => {
     expect(tables).toEqual(["a_vestrySchema", "b_vestrySchema"]);
   });
 
+  it("doesn't keep sign-ins waiting on a check that never settles", async () => {
+    // On a Worker, a check whose request was cancelled never settles. Here
+    // the first check's hashing of the schema never does.
+    const digest = vi
+      .spyOn(crypto.subtle, "digest")
+      .mockImplementationOnce(() => new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { db } = isolate(newFile());
+      const vestryAuth = auth(db);
+      void vestryAuth.ensureMigrated();
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Joins the first check for as long as it is young, then checks itself.
+      const joined = vestryAuth.ensureMigrated();
+      await vi.advanceTimersByTimeAsync(9_000);
+      await joined;
+      expect(db.prepare(`SELECT name FROM "site_vestrySchema"`).all()).toEqual([
+        { name: "auth" },
+      ]);
+      // The finished check stands for the isolate from then on.
+      await vestryAuth.ensureMigrated();
+      expect(digest).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      digest.mockRestore();
+    }
+  });
+
   it("fingerprints a schema by its contents", async () => {
     expect(await schemaFingerprint({ a: 1 })).toBe(
       await schemaFingerprint({ a: 1 }),
