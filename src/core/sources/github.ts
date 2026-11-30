@@ -1,6 +1,7 @@
 import {
   base64Decode,
   base64Encode,
+  BranchMovedError,
   SourceError,
   toBytes,
   type CommitInfo,
@@ -318,10 +319,13 @@ export class GitHubSource implements ContentSource {
   ): Promise<CommitInfo> {
     const branch = await this.branch();
     const head = await this.#resolveHead();
-    if (options.expectedHead && options.expectedHead !== head.sha) {
-      // Someone else pushed; the caller decides whether that's a conflict for
-      // the specific files it touched. We still build on the latest head.
-    }
+    // On the head the caller read at, if it says which: the ref update below
+    // then refuses the commit if the branch has moved since.
+    const parent = options.expectedHead ?? head.sha;
+    const baseTree =
+      parent === head.sha && head.treeSha
+        ? head.treeSha
+        : await this.#treeShaForCommit(parent);
 
     const tree: {
       path: string;
@@ -369,10 +373,7 @@ export class GitHubSource implements ContentSource {
       `/repos/${this.repoPath}/git/trees`,
       {
         method: "POST",
-        body: JSON.stringify({
-          base_tree: head.treeSha ?? (await this.#treeShaForCommit(head.sha)),
-          tree,
-        }),
+        body: JSON.stringify({ base_tree: baseTree, tree }),
       },
     );
     const { data: commit } = await this.#request<{
@@ -386,7 +387,7 @@ export class GitHubSource implements ContentSource {
         // committer too, so the editor is credited as a co-author instead.
         message: withCoAuthor(options.message, options.author),
         tree: newTree.sha,
-        parents: [head.sha],
+        parents: [parent],
       }),
     });
     try {
@@ -405,11 +406,7 @@ export class GitHubSource implements ContentSource {
         this.#commits++;
         this.#inflight.delete("head");
         await this.#cache.delete(this.#headKey(branch));
-        throw new SourceError(
-          "The branch changed while saving. Reload and try again.",
-          409,
-          "conflict",
-        );
+        throw new BranchMovedError();
       }
       throw e;
     }

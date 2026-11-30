@@ -42,7 +42,13 @@ export interface CommitOptions {
   message: string;
   /** Who made the change; sources that commit as a service account credit them (e.g. as a co-author). */
   author?: { name: string; email: string };
-  /** Required for optimistic concurrency: the head the client last saw. */
+  /**
+   * The head the caller's reads were made at, for the commit to build on.
+   * If the branch has moved past it, nothing is written and the commit
+   * fails with a `BranchMovedError`, so a change checked against one
+   * version is never applied on top of another. Without it, the commit
+   * builds on the current head.
+   */
   expectedHead?: string;
 }
 
@@ -113,6 +119,22 @@ export class SourceError extends Error {
   ) {
     super(message);
     this.name = "SourceError";
+  }
+}
+
+/**
+ * A commit refused because the branch moved while it was being made.
+ * Nothing was written; the change can be checked and made again on the
+ * new head.
+ */
+export class BranchMovedError extends SourceError {
+  constructor() {
+    super(
+      "The branch changed while saving. Reload and try again.",
+      409,
+      "conflict",
+    );
+    this.name = "BranchMovedError";
   }
 }
 
