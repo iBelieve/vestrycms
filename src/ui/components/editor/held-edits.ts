@@ -25,6 +25,8 @@ interface HeldEdits {
     changed(): void;
     release(): void;
   };
+  /** Has every field report what it holds. */
+  flushAll: () => void;
 }
 
 const HeldEditsContext = createContext<HeldEdits | null>(null);
@@ -45,6 +47,16 @@ export function useHeldEdits() {
   const update = useCallback(() => {
     setHolding([...fields.current].some((f) => f.holding()));
   }, []);
+  const flushAll = useCallback(() => {
+    // A field inside another (a Markdown prop of a component in the body)
+    // reports into it, which then holds that edit: go round until none do.
+    for (let round = 0; round < 10; round++) {
+      const held = [...fields.current].filter((f) => f.holding());
+      if (!held.length) break;
+      for (const f of held) f.flush();
+    }
+    update();
+  }, [update]);
   const value = useMemo<HeldEdits>(
     () => ({
       hold(field) {
@@ -57,20 +69,22 @@ export function useHeldEdits() {
           },
         };
       },
+      flushAll,
     }),
-    [update],
+    [update, flushAll],
   );
-  const flushAll = useCallback(() => {
-    // A field inside another (a Markdown prop of a component in the body)
-    // reports into it, which then holds that edit: go round until none do.
-    for (let round = 0; round < 10; round++) {
-      const held = [...fields.current].filter((f) => f.holding());
-      if (!held.length) break;
-      for (const f of held) f.flush();
-    }
-    update();
-  }, [update]);
   return { value, holding, flushAll };
+}
+
+const noop = () => {};
+
+/**
+ * Has the form's fields report what they hold (nothing outside a form):
+ * for a field about to take away the fields inside it, which can no longer
+ * report into it once they are gone.
+ */
+export function useFlushHeld(): () => void {
+  return useContext(HeldEditsContext)?.flushAll ?? noop;
 }
 
 /**

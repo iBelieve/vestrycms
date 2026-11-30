@@ -842,7 +842,8 @@ function useDocument(
     current: () => latest.current,
     /** The data as last saved. */
     savedData: initial.data,
-    dirty: held.holding || !deepEqual(form.state, initial),
+    // A read-only entry takes none of what a field holds (`change`).
+    dirty: (held.holding && !readOnly) || !deepEqual(form.state, initial),
     /** For the fields that hold edits back (`HeldEditsProvider`). */
     held: held.value,
     /** Has those fields report what they hold, into `current()`. */

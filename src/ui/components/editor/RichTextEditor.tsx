@@ -72,7 +72,7 @@ import {
   type ImageTarget,
 } from "./ImageDetails.js";
 import { editorExtensions } from "./schema.js";
-import { useHold } from "./held-edits.js";
+import { useFlushHeld, useHold } from "./held-edits.js";
 
 export interface RichTextEditorProps {
   value: string;
@@ -113,10 +113,15 @@ function EditorInner(props: RichTextEditorProps) {
   const mdx = useMdxEditor(props, mode === "visual");
   const { editor } = mdx;
   const image = useImageDetails(editor, !props.readOnly);
+  const flushHeld = useFlushHeld();
 
   const switchMode = (next: "visual" | "source") => {
     if (next === mode || !editor) return;
     if (next === "source") {
+      // The source view takes away the components' settings, and with
+      // them a Markdown prop's editor, which could then no longer report
+      // what it holds into this document: have it report first.
+      flushHeld();
       mdx.flush();
       setMode("source");
     } else if (mdx.load(editor, value)) {

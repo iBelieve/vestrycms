@@ -1170,6 +1170,64 @@ describe("the body", () => {
   });
 });
 
+describe("a Markdown field in a list", () => {
+  const withList = defineConfig({
+    name: "Test Site",
+    repo: { owner: "o", name: "r", branch: "main" },
+    collections: {
+      docs: collection({
+        label: "Docs",
+        singular: "doc",
+        path: "src/content/docs/*.json",
+        schema: {
+          title: fields.text({ required: true }),
+          items: fields.array(
+            fields.object({ name: fields.text(), text: fields.markdown() }),
+          ),
+        },
+      }),
+    },
+  });
+  const files = {
+    "src/content/docs/one.json": JSON.stringify({
+      title: "One",
+      items: [
+        { name: "A", text: "Alpha" },
+        { name: "B", text: "Beta" },
+      ],
+    }),
+  };
+
+  it("drops what a removed item's field held, not giving it to the next", async () => {
+    const { root } = await openPanel(withList, {
+      url: "/collections/docs/one",
+      files,
+    });
+    await screen.findByDisplayValue("One");
+    fireEvent.click(screen.getByText("A", { selector: ".v-list__title" }));
+    const body = (await screen.findByText("Alpha")).closest(
+      ".v-list__item",
+    ) as HTMLElement;
+    const { editor } = body.querySelector(".ProseMirror") as HTMLElement & {
+      editor: Editor;
+    };
+    act(() => {
+      editor.commands.insertContentAt(
+        editor.state.doc.content.size - 1,
+        " typed",
+      );
+    });
+    // Removed before the editor's pause is over.
+    fireEvent.click(within(body).getByTitle("Remove"));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await screen.findByText("Saved to disk");
+    expect(
+      JSON.parse(await read(root, "src/content/docs/one.json")).items,
+    ).toEqual([{ name: "B", text: "Beta" }]);
+  });
+});
+
 describe("a global", () => {
   it("is edited and saved", async () => {
     const user = userEvent.setup();
