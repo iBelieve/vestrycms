@@ -72,6 +72,7 @@ import {
   type ImageTarget,
 } from "./ImageDetails.js";
 import { editorExtensions } from "./schema.js";
+import { useFlushHeld, useHold } from "./held-edits.js";
 
 export interface RichTextEditorProps {
   value: string;
@@ -112,10 +113,15 @@ function EditorInner(props: RichTextEditorProps) {
   const mdx = useMdxEditor(props, mode === "visual");
   const { editor } = mdx;
   const image = useImageDetails(editor, !props.readOnly);
+  const flushHeld = useFlushHeld();
 
   const switchMode = (next: "visual" | "source") => {
     if (next === mode || !editor) return;
     if (next === "source") {
+      // The source view takes away the components' settings, and with
+      // them a Markdown prop's editor, which could then no longer report
+      // what it holds into this document: have it report first.
+      flushHeld();
       mdx.flush();
       setMode("source");
     } else if (mdx.load(editor, value)) {
@@ -305,7 +311,9 @@ function useMdxCodec(
 /**
  * Reports MDX through `onChange`, remembering the last value reported so an
  * echo of it isn't loaded again. `schedule` reports edits after a 250 ms
- * pause; `flush` reports a scheduled one at once.
+ * pause; `flush` reports a scheduled one at once. In an entry's form the
+ * form can flush it too (`useHold`), and an edit still held when the editor
+ * goes is reported, not dropped.
  */
 function useEmitter(onChange: (mdx: string) => void, initial: string) {
   const last = useRef(initial);
@@ -313,12 +321,6 @@ function useEmitter(onChange: (mdx: string) => void, initial: string) {
     timer: ReturnType<typeof setTimeout>;
     read: () => string;
   } | null>(null);
-  useEffect(
-    () => () => {
-      if (pending.current) clearTimeout(pending.current.timer);
-    },
-    [],
-  );
   const emit = (mdx: string) => {
     last.current = mdx;
     onChange(mdx);
@@ -329,10 +331,14 @@ function useEmitter(onChange: (mdx: string) => void, initial: string) {
     clearTimeout(p.timer);
     pending.current = null;
     emit(p.read());
+    changed();
   };
+  const changed = useHold(flush, () => pending.current !== null);
   const schedule = (read: () => string) => {
-    if (pending.current) clearTimeout(pending.current.timer);
+    const was = pending.current;
+    if (was) clearTimeout(was.timer);
     pending.current = { read, timer: setTimeout(flush, 250) };
+    if (!was) changed();
   };
   return { last, emit, flush, schedule };
 }
