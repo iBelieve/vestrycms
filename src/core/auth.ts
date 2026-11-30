@@ -19,6 +19,7 @@ import { defaultStatements } from "better-auth/plugins/admin/access";
 import type { Mailer } from "./mail.js";
 import { isRole, type PublicUser, type Role } from "./roles.js";
 import { schemaFingerprint, schemaVersions } from "./schema-version.js";
+import { joinWhileYoung, type PendingLoad } from "./shared-load.js";
 import { isSqlDatabase } from "./sql.js";
 import { tablePrefixError } from "./table-prefix.js";
 
@@ -97,9 +98,15 @@ export { tablePrefixError };
 
 /**
  * Migrations run once per database and table prefix per isolate, whichever
- * origin asked first (the instances per origin share the database).
+ * origin asked first (the instances per origin share the database). A run
+ * still in flight is joined only while it is young: on a Worker one whose
+ * request was cancelled never settles, and would hold up every sign-in in
+ * the isolate. Concurrent runs are safe (see `runAuthMigrations`).
  */
-const migratedByDatabase = new WeakMap<object, Map<string, Promise<void>>>();
+const migratedByDatabase = new WeakMap<object, Map<string, MigrationRun>>();
+
+/** A migration check, `done` once it has succeeded. */
+type MigrationRun = PendingLoad<void> & { done?: boolean };
 
 export function createVestryAuth(opts: VestryAuthOptions) {
   const admins = (opts.admins ?? []).map(normalizeEmail);
@@ -211,30 +218,48 @@ export function createVestryAuth(opts: VestryAuthOptions) {
     ],
   });
 
-  const ensureMigrated = () => {
+  const ensureMigrated = (): Promise<void> => {
     if (opts.migrate === false) return Promise.resolve();
     const key = opts.database as object;
     let byPrefix = migratedByDatabase.get(key);
     if (!byPrefix) migratedByDatabase.set(key, (byPrefix = new Map()));
-    const pending = byPrefix.get(prefix);
-    if (pending) return pending;
-    const run = (async () => {
-      const versions = isSqlDatabase(opts.database)
-        ? schemaVersions(opts.database, prefix)
-        : null;
-      const version = await schemaFingerprint(getSchema(auth.options));
-      if (versions && (await versions.get("auth")) === version) return;
-      const current = await runAuthMigrations(auth.options);
-      // With changes left to make by hand, or another isolate's migration
-      // still under way, every isolate keeps checking until the tables are
-      // right.
-      if (versions && current) await recordSchemaVersion(versions, version);
-    })().catch((e) => {
-      byPrefix.delete(prefix);
-      throw e;
-    });
-    byPrefix.set(prefix, run);
-    return run;
+    const runs = byPrefix;
+    const pending = runs.get(prefix);
+    if (pending?.done) return pending.promise;
+    if (pending)
+      return joinWhileYoung(pending, () =>
+        runs.get(prefix) === pending ? migrate(runs) : ensureMigrated(),
+      );
+    return migrate(runs);
+  };
+
+  /** Checks the tables, and creates or updates them if they need it. */
+  const migrate = (runs: Map<string, MigrationRun>) => {
+    const run: MigrationRun = {
+      started: Date.now(),
+      promise: (async () => {
+        const versions = isSqlDatabase(opts.database)
+          ? schemaVersions(opts.database, prefix)
+          : null;
+        const version = await schemaFingerprint(getSchema(auth.options));
+        if (versions && (await versions.get("auth")) === version) return;
+        const current = await runAuthMigrations(auth.options);
+        // With changes left to make by hand, or another isolate's migration
+        // still under way, every isolate keeps checking until the tables are
+        // right.
+        if (versions && current) await recordSchemaVersion(versions, version);
+      })().then(
+        () => {
+          run.done = true;
+        },
+        (e: unknown) => {
+          if (runs.get(prefix) === run) runs.delete(prefix);
+          throw e;
+        },
+      ),
+    };
+    runs.set(prefix, run);
+    return run.promise;
   };
 
   /** The `PublicUser` view of a Better Auth user record. */
@@ -330,8 +355,9 @@ export type VestryAuth = ReturnType<typeof createVestryAuth>;
  * Runs Better Auth's migrations, and says whether the tables are now
  * current: not with changes left to make by hand (including columns the
  * schema doesn't know that inserts would still have to fill), nor when
- * another isolate was creating the same tables at the same moment, since
- * its run may still have the rest to create (and may not live to).
+ * another run (in another isolate, or one this isolate stopped waiting
+ * for) was changing the same tables at the same moment, since it may still
+ * have the rest to do (and may not live to).
  */
 async function runAuthMigrations(options: BetterAuthOptions): Promise<boolean> {
   // Only loaded when the schema may need work.
@@ -350,9 +376,10 @@ async function runAuthMigrations(options: BetterAuthOptions): Promise<boolean> {
   try {
     await runMigrations();
   } catch (e) {
-    // Another isolate created the same table or index a moment earlier.
-    if (!/already exists/i.test(e instanceof Error ? e.message : String(e)))
-      throw e;
+    // Another run created the same table or index, or added the same
+    // column ("duplicate column name" in SQLite and D1), a moment earlier.
+    const message = e instanceof Error ? e.message : String(e);
+    if (!/already exists|duplicate column/i.test(message)) throw e;
     return false;
   }
   return !manual.length;

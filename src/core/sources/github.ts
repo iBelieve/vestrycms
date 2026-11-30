@@ -15,6 +15,7 @@ import {
 } from "../source.js";
 import { type Cache, sharedMemoryCache } from "../cache.js";
 import { isSafeRepoPath, normalizePath } from "../paths.js";
+import { joinWhileYoung, type PendingLoad } from "../shared-load.js";
 import type { TokenProvider } from "./github-app.js";
 
 export interface GitHubSourceOptions {
@@ -67,7 +68,7 @@ export class GitHubSource implements ContentSource {
   #cache: Cache;
   #headTtl: number;
   #apiBase: string;
-  #inflight = new Map<string, { promise: Promise<unknown>; started: number }>();
+  #inflight = new Map<string, PendingLoad<unknown>>();
   /**
    * Branch moves we know of (our commits, and the pushes our conflicts
    * reveal), so a head load that one overtook does not undo it.
@@ -149,24 +150,18 @@ export class GitHubSource implements ContentSource {
    * dashboard's parallel listings (or several editors at once) cost one
    * GitHub round trip and one parse rather than one each.
    *
-   * A load is joined only while it is young. On a Worker the load belongs to
-   * the request that started it, and when that request's client goes away
-   * its pending fetches are cancelled and their promises never settle; an
-   * entry older than `SHARED_LOAD_MS` is taken for such a load and replaced,
-   * so it cannot hold up every later request in the isolate. A caller that
-   * joined it waits only until the window ends, then loads again itself.
+   * A load is joined only while it is young (`joinWhileYoung`): one that a
+   * cancelled request started never settles, and must not hold up every
+   * later request in the isolate. A caller that joined it waits only until
+   * the window ends, then loads again itself.
    */
   #shared<T>(key: string, load: () => Promise<T>): Promise<T> {
-    const pending = this.#inflight.get(key);
-    const age = pending ? Date.now() - pending.started : SHARED_LOAD_MS;
-    if (!pending || age >= SHARED_LOAD_MS) return this.#startShared(key, load);
-    return settleWithin(
-      pending.promise as Promise<T>,
-      SHARED_LOAD_MS - age,
-      () =>
-        this.#inflight.get(key) === pending
-          ? this.#startShared(key, load)
-          : this.#shared(key, load),
+    const pending = this.#inflight.get(key) as PendingLoad<T> | undefined;
+    if (!pending) return this.#startShared(key, load);
+    return joinWhileYoung(pending, () =>
+      this.#inflight.get(key) === pending
+        ? this.#startShared(key, load)
+        : this.#shared(key, load),
     );
   }
 
@@ -559,29 +554,6 @@ async function responseError(
     res.status,
     ERROR_CODES[res.status] ?? "github_error",
   );
-}
-
-/** How long (ms) a pending head or tree load is joined by other callers. */
-const SHARED_LOAD_MS = 10_000;
-
-/**
- * `promise`'s outcome, unless it has not settled within `ms`: then
- * `fallback()`'s. On a Worker a shared load can be cancelled with the
- * request that started it and never settle, and a caller that joined it
- * would otherwise wait until the runtime gave up on its own request.
- */
-function settleWithin<T>(
-  promise: Promise<T>,
-  ms: number,
-  fallback: () => Promise<T>,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<T>((resolve, reject) => {
-    timer = setTimeout(() => {
-      fallback().then(resolve, reject);
-    }, ms);
-  });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 // ------------------------------------------------------------ check runs
