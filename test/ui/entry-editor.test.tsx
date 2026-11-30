@@ -756,6 +756,79 @@ describe("an existing entry", () => {
   });
 });
 
+describe("leaving an entry", () => {
+  /** The sidebar's link to the posts list. */
+  const postsLink = () => screen.getAllByRole("link", { name: "Posts" })[0];
+
+  it("asks first when it has unsaved changes", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/posts/hello", files });
+    await screen.findByDisplayValue("Hello");
+    await user.clear(titleInput());
+    await user.type(titleInput(), "Changed");
+    await user.click(postsLink());
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Leave without saving?");
+    // Staying keeps the changes.
+    await user.click(within(dialog).getByText("Cancel"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.location.pathname).toBe("/admin/collections/posts/hello");
+    expect(titleInput().value).toBe("Changed");
+    // Leaving drops them.
+    await user.click(postsLink());
+    await user.click(
+      within(await screen.findByRole("dialog")).getByText("Leave"),
+    );
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/posts"),
+    );
+  });
+
+  it("asks first when Back would leave unsaved changes", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/posts", files });
+    await user.click(await screen.findByText("Hello"));
+    await screen.findByDisplayValue("Hello");
+    await user.type(titleInput(), "!");
+    act(() => window.history.back());
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Leave without saving?");
+    await user.click(within(dialog).getByText("Cancel"));
+    expect(window.location.pathname).toBe("/admin/collections/posts/hello");
+    expect(titleInput().value).toBe("Hello!");
+  });
+
+  it("goes without asking once the changes are saved", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/posts/hello", files });
+    await screen.findByDisplayValue("Hello");
+    await user.type(titleInput(), "!");
+    await user.click(saveButton());
+    await screen.findByText("Saved to disk");
+    await user.click(postsLink());
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/posts"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("goes without asking to the list when it is deleted", async () => {
+    const user = userEvent.setup();
+    await openPanel(config, { url: "/collections/posts/hello", files });
+    await screen.findByDisplayValue("Hello");
+    await user.type(titleInput(), "!");
+    await user.click(screen.getByTitle("Delete"));
+    await user.click(
+      within(await screen.findByRole("dialog")).getByText("Delete"),
+    );
+    await screen.findByText("Entry deleted");
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/posts"),
+    );
+    expect(screen.queryByText("Leave without saving?")).toBeNull();
+  });
+});
+
 describe("a fixed slug", () => {
   it("can't be renamed or deleted when it is reserved", async () => {
     await openPanel(config, { url: "/collections/pages/index", files });
