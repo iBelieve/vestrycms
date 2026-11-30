@@ -9,6 +9,7 @@ import {
   type ContentSource,
   type FileChange,
   type FileData,
+  type ReadOptions,
   type SourceCheckRun,
   type SourceCommit,
   type SourceInfo,
@@ -274,18 +275,27 @@ export class GitHubSource implements ContentSource {
     return entries;
   }
 
-  async list(directory: string): Promise<TreeEntry[]> {
-    const head = await this.#resolveHead();
+  /** The commit `at` names, or the branch head. */
+  async #commitAt(at: string | undefined): Promise<string> {
+    return at ?? (await this.#resolveHead()).sha;
+  }
+
+  async list(
+    directory: string,
+    { at }: ReadOptions = {},
+  ): Promise<TreeEntry[]> {
     const dir = normalizePath(directory);
-    const all = await this.#tree(head.sha);
+    const all = await this.#tree(await this.#commitAt(at));
     if (!dir) return all;
     const prefix = `${dir}/`;
     return all.filter((e) => e.path.startsWith(prefix));
   }
 
-  async #findBlob(p: string): Promise<TreeEntry | undefined> {
-    const head = await this.#resolveHead();
-    const all = await this.#tree(head.sha);
+  async #findBlob(
+    p: string,
+    at: string | undefined,
+  ): Promise<TreeEntry | undefined> {
+    const all = await this.#tree(await this.#commitAt(at));
     const n = normalizePath(p);
     return all.find((e) => e.path === n);
   }
@@ -305,10 +315,10 @@ export class GitHubSource implements ContentSource {
     return data;
   }
 
-  async read(p: string): Promise<FileData | null> {
+  async read(p: string, { at }: ReadOptions = {}): Promise<FileData | null> {
     if (!isSafeRepoPath(p))
       throw new SourceError(`Invalid path "${p}"`, 400, "bad_path");
-    const entry = await this.#findBlob(p);
+    const entry = await this.#findBlob(p, at);
     if (!entry) return null;
     return { bytes: await this.readBlob(entry.sha), sha: entry.sha };
   }
@@ -399,16 +409,7 @@ export class GitHubSource implements ContentSource {
         },
       );
     } catch (e) {
-      if (e instanceof SourceError && (e.status === 422 || e.status === 409)) {
-        // Not a fast-forward: the branch moved while we were committing. A
-        // head load still in flight may have read it before it moved, so it
-        // must neither be joined nor cache what it read.
-        this.#commits++;
-        this.#inflight.delete("head");
-        await this.#cache.delete(this.#headKey(branch));
-        throw new BranchMovedError();
-      }
-      throw e;
+      throw await this.#refusal(e, branch, parent);
     }
 
     const newHead: CachedHead & { checked: number } = {
@@ -428,6 +429,40 @@ export class GitHubSource implements ContentSource {
       newTree.sha,
     );
     return { sha: commit.sha, url: commit.html_url };
+  }
+
+  /**
+   * What to throw for a refused ref update: a `BranchMovedError` when the
+   * branch has moved off `parent`, or GitHub's own refusal when it hasn't
+   * (a protected branch or a ruleset), which trying again would not change.
+   */
+  async #refusal(
+    error: unknown,
+    branch: string,
+    parent: string,
+  ): Promise<unknown> {
+    if (!(error instanceof SourceError)) return error;
+    if (error.status !== 422 && error.status !== 409) return error;
+    if ((await this.#branchNow(branch)) === parent) return error;
+    // Not a fast-forward: the branch moved while we were committing. A
+    // head load still in flight may have read it before it moved, so it
+    // must neither be joined nor cache what it read.
+    this.#commits++;
+    this.#inflight.delete("head");
+    await this.#cache.delete(this.#headKey(branch));
+    return new BranchMovedError();
+  }
+
+  /** The branch's head as GitHub has it now, uncached; null if unknown. */
+  async #branchNow(branch: string): Promise<string | null> {
+    try {
+      const { data } = await this.#request<{ object: { sha: string } }>(
+        `/repos/${this.repoPath}/git/ref/heads/${encodeURIComponent(branch)}`,
+      );
+      return data.object.sha;
+    } catch {
+      return null;
+    }
   }
 
   #commitsKey(branch: string) {

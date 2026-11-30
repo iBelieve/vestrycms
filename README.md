@@ -277,11 +277,11 @@ from the injected Astro endpoint in production. Both call the same
   would begin with a tag. `<br />` in the source is read as a line break.
 - Saving composes the full file (YAML frontmatter + body) in the browser,
   formats it with Prettier when available, and sends it with the blob SHA
-  the editor loaded. A changed SHA is reported as a conflict. The commit is
-  made on the head that check read, so a save that lands in between can't
-  be overwritten: the save is checked and made again on the new head, where
-  a change to the same file is a conflict and one to other files is not.
-  If Prettier would change what the body says (see [Prettier and MDX](#prettier-and-mdx)),
+  the editor loaded. A changed SHA is reported as a conflict. A save reads
+  and commits at one branch head, so one that lands in between can't be
+  overwritten: GitHub refuses the commit, and the save is checked and made
+  again on the new head (up to three times), where a change to the same
+  file is a conflict and one to other files is not. If Prettier would change what the body says (see [Prettier and MDX](#prettier-and-mdx)),
   the body is saved as Vestry wrote it.
 - Uploads chosen from an image/file field are committed together with the
   entry in one commit.

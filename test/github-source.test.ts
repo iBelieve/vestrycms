@@ -219,11 +219,13 @@ describe("GitHubSource shared loads", () => {
             { status: 201 },
           );
         if (p === "/git/refs/heads/main") {
-          if (options.conflict)
+          if (options.conflict) {
+            branchHead = "c9"; // someone else pushed
             return Response.json(
               { message: "Update is not a fast forward" },
               { status: 422 },
             );
+          }
           branchHead = "c1";
           return Response.json({ object: { sha: "c1" } });
         }
@@ -412,6 +414,15 @@ describe("GitHubSource.commit", () => {
     );
     expect(commits.get(c2.sha)!.parents).toEqual([c1.sha]);
     expect(await text("src/content/sermons/new.mdx")).toContain("Newer");
+  });
+
+  it("reads at an older commit when asked", async () => {
+    const path = "src/content/sermons/new.mdx";
+    const then = await src.read(path, { at: c1.sha });
+    expect(toText(then!.bytes)).toContain("title: New\n");
+    expect(await src.read(path, { at: baseCommit })).toBeNull();
+    const listed = await src.list("src/content/sermons", { at: baseCommit });
+    expect(listed.map((f) => f.path)).toEqual(["src/content/sermons/old.mdx"]);
   });
 
   it("builds on the head it is given, and refuses it once the branch moved", async () => {

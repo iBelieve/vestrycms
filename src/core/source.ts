@@ -86,14 +86,23 @@ export interface SourceCommit {
   checks: SourceCheckRun[];
 }
 
+/** Where a source reads. */
+export interface ReadOptions {
+  /**
+   * The commit to read at, as `head()` returned it, rather than the current
+   * head. Sources without history (local files) read what is there.
+   */
+  at?: string;
+}
+
 export interface ContentSource {
   info(): SourceInfo;
   /** Current head commit SHA. Local sources return a synthetic value. */
   head(): Promise<string>;
   /** All files under `directory` (recursive). */
-  list(directory: string): Promise<TreeEntry[]>;
+  list(directory: string, options?: ReadOptions): Promise<TreeEntry[]>;
   /** Read a file, or null if it doesn't exist. */
-  read(path: string): Promise<FileData | null>;
+  read(path: string, options?: ReadOptions): Promise<FileData | null>;
   /** Apply a set of changes as one commit. */
   commit(changes: FileChange[], options: CommitOptions): Promise<CommitInfo>;
   /**
@@ -129,11 +138,7 @@ export class SourceError extends Error {
  */
 export class BranchMovedError extends SourceError {
   constructor() {
-    super(
-      "The branch changed while saving. Reload and try again.",
-      409,
-      "conflict",
-    );
+    super("The branch changed while saving.", 409, "conflict");
     this.name = "BranchMovedError";
   }
 }
@@ -197,10 +202,29 @@ export function withAuthor(
   return {
     info: () => source.info(),
     head: () => source.head(),
-    list: (directory) => source.list(directory),
-    read: (path) => source.read(path),
+    list: (directory, options) => source.list(directory, options),
+    read: (path, options) => source.read(path, options),
     commit: (changes, options) =>
       source.commit(changes, { author, ...options }),
+    recentCommits: source.recentCommits?.bind(source),
+    prefetch: source.prefetch?.bind(source),
+  };
+}
+
+/**
+ * Wraps a source so it reads at commit `head` and commits on it: a commit
+ * after the branch has moved fails with a `BranchMovedError`, so what was
+ * read is what the commit replaces.
+ */
+export function pinnedTo(source: ContentSource, head: string): ContentSource {
+  return {
+    info: () => source.info(),
+    head: () => Promise.resolve(head),
+    list: (directory, options) =>
+      source.list(directory, { at: head, ...options }),
+    read: (path, options) => source.read(path, { at: head, ...options }),
+    commit: (changes, options) =>
+      source.commit(changes, { expectedHead: head, ...options }),
     recentCommits: source.recentCommits?.bind(source),
     prefetch: source.prefetch?.bind(source),
   };

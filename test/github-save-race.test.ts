@@ -58,6 +58,9 @@ function holdBlob(blob: string) {
 }
 
 let refused = 0;
+let patches = 0;
+/** Refuse every ref update, as a protected branch does. */
+let protectedBranch = false;
 // oxlint-disable-next-line typescript/no-misused-promises -- a failure here fails the test.
 const server = createServer(async (req, res) => {
   const chunks: Buffer[] = [];
@@ -116,6 +119,9 @@ const server = createServer(async (req, res) => {
     return json(201, { sha: s, html_url: `http://x/commit/${s}` });
   }
   if (req.method === "PATCH" && p === "/git/refs/heads/main") {
+    patches++;
+    if (protectedBranch)
+      return json(422, { message: "Protected branch update failed" });
     if (commits.get(body.sha)!.parents[0] !== head) {
       refused++;
       return json(422, { message: "Update is not a fast forward" });
@@ -131,6 +137,7 @@ const port = (server.address() as { port: number }).port;
 
 const config = defineConfig({
   repo: { owner: "o", name: "r" },
+  assets: { images: { label: "Images", directory: "public/images" } },
   collections: {
     posts: collection({
       label: "Posts",
@@ -173,7 +180,15 @@ async function race<A, B>(
     (value) => ({ value }),
     (error: unknown) => ({ error }),
   );
-  await hold.seen;
+  // A `second` that ends before its read would otherwise leave this waiting
+  // until the test times out.
+  const early = await Promise.race([hold.seen.then(() => undefined), b]);
+  if (early) {
+    gate = null;
+    throw new Error(`The second change ended before it read ${path}`, {
+      cause: "error" in early ? early.error : early.value,
+    });
+  }
   const a = await first();
   hold.release();
   return { a, b: await b };
@@ -189,7 +204,15 @@ it("refuses a save over a version saved while it was checked", async () => {
     () =>
       service.saveEntry("posts", "x", { data: { title: "By B" }, sha: opened }),
   );
-  expect(b).toMatchObject({ error: { status: 409, code: "conflict" } });
+  // The check made again on the new head, not the refusal itself, which is
+  // a 409 conflict too.
+  expect(b).toMatchObject({
+    error: {
+      status: 409,
+      code: "conflict",
+      message: "This entry changed since you opened it.",
+    },
+  });
   expect(fileAt("src/content/posts/x.md")).toContain("title: By A");
 });
 
@@ -231,4 +254,40 @@ it("keeps an edit to one list entry when another is deleted meanwhile", async ()
   const list = fileAt("src/data/links.yaml");
   expect(list).toContain("A edited");
   expect(list).not.toContain("id: b");
+});
+
+it("uploads again on the new head when its cached head was stale", async () => {
+  const stale = isolate();
+  await stale.listEntries("posts"); // caches the head
+  await isolate().saveEntry("posts", "x", {
+    data: { title: "Elsewhere" },
+    sha: shaOf("src/content/posts/x.md"),
+  });
+  const before = refused;
+  const { paths } = await stale.uploadAssets("images", "", [
+    { name: "a.png", base64: "iVBORw0KGgo=" },
+  ]);
+  expect(refused).toBe(before + 1);
+  expect(paths).toEqual(["public/images/a.png"]);
+  expect(fileAt("src/content/posts/x.md")).toContain("title: Elsewhere");
+  expect(shaOf("public/images/a.png")).toBeTruthy();
+});
+
+it("gives GitHub's refusal at once when the branch did not move", async () => {
+  protectedBranch = true;
+  const before = patches;
+  try {
+    await expect(
+      isolate().saveEntry("posts", "x", {
+        data: { title: "Refused" },
+        sha: shaOf("src/content/posts/x.md"),
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining("Protected branch update failed"),
+    });
+    expect(patches).toBe(before + 1);
+  } finally {
+    protectedBranch = false;
+  }
 });
