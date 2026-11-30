@@ -36,6 +36,10 @@ import { filenameDateKey, rewriteReferences } from "../../core/values.js";
 import { ApiError, type EntryDetail, type EntryReference } from "../api.js";
 import type { PendingUpload } from "../components/AssetPicker.js";
 import type { EditorEnv } from "../components/editor/EditorContext.js";
+import {
+  HeldEditsProvider,
+  useHeldEdits,
+} from "../components/editor/held-edits.js";
 import { RichTextEditor } from "../components/editor/RichTextEditor.js";
 import { CodeInput } from "../components/fields/CodeInput.js";
 import { FieldSet } from "../components/fields/FieldRenderer.js";
@@ -282,7 +286,7 @@ function EntryForm(props: EntryFormProps) {
   const form = useEntryForm(props);
   const { display, saving, remove } = form;
   return (
-    <>
+    <HeldEditsProvider value={form.doc.held}>
       <EntryTopBar form={form} />
       <div className="v-page">
         {form.errors.length > 0 && <ErrorList errors={form.errors} />}
@@ -321,7 +325,7 @@ function EntryForm(props: EntryFormProps) {
           onConfirm={() => remove.mutate()}
         />
       )}
-    </>
+    </HeldEditsProvider>
   );
 }
 
@@ -763,6 +767,10 @@ function useDocument(
   // The form as it stands, kept here too so that a save finishing reads
   // every change, including one made since the last render.
   const latest = useRef(form);
+  // The body's editor reports what is typed after a pause (as can a
+  // Markdown field): an edit it holds back is unsaved too, and a save takes
+  // it in first.
+  const held = useHeldEdits();
   const change = useCallback(
     (update: (form: Form) => Form) => {
       if (readOnly) return;
@@ -830,9 +838,15 @@ function useDocument(
   };
   return {
     state: form.state,
+    /** The form as it stands now, including changes made since the last render. */
+    current: () => latest.current,
     /** The data as last saved. */
     savedData: initial.data,
-    dirty: !deepEqual(form.state, initial),
+    dirty: held.holding || !deepEqual(form.state, initial),
+    /** For the fields that hold edits back (`HeldEditsProvider`). */
+    held: held.value,
+    /** Has those fields report what they hold, into `current()`. */
+    flushAll: held.flushAll,
     uploads: form.uploads,
     sha,
     setData,
@@ -983,9 +997,12 @@ function useSave({
 
   const save = useMutation({
     mutationFn: async () => {
+      // What is on screen, the text typed a moment ago included.
+      doc.flushAll();
+      const now = doc.current();
       const sent: Sent = {
-        state: doc.state,
-        uploads: doc.uploads,
+        state: now.state,
+        uploads: now.uploads,
         typed: slugs.latestTyped(),
       };
       // A field kept for other entries is hidden here, so its value, saved
@@ -1018,6 +1035,9 @@ function useSave({
       return { ...res, sent };
     },
     onSuccess: (res) => {
+      // Typed while it saved, and not reported yet: the editor at a new
+      // address opens with it, and here it is left unsaved.
+      doc.flushAll();
       toast(
         "success",
         client.mode === "local" ? "Saved to disk" : "Saved and committed",
