@@ -509,6 +509,63 @@ Prettier to ignore is written exactly as the editor serializes it. Ignoring
 the content directory is the simplest setup for content with a lot of inline
 tags, and keeps `prettier --check` and the control panel in agreement.
 
+## Live blocks and text decorations
+
+A component that wraps rich text (`children`) shows in the editor as a box
+with its name and settings above the content. With `frame`, it shows as the
+site draws it instead: the content sits in a frame styled with `css`, and
+the block's name, settings, remove button and drag handle appear in a bar
+over its top edge only while the pointer is over it, the caret is in it or
+it is selected. Settings open in a dialog.
+
+```ts
+CustomBiblePassage: component({
+  import: "@/components/mdx/CustomBiblePassage.astro",
+  children: true,
+  props: { reference: fields.text() },
+  frame: {
+    css: "background: #f5f5f4; padding: 1rem",
+    footer: {
+      text: "Open in Bible Reader",
+      icon: "square-arrow-out-up-right",
+      when: "reference",
+      css: "justify-content: flex-end; text-decoration: underline",
+    },
+  },
+}),
+```
+
+| Option        | Purpose                                                                       |
+| ------------- | ----------------------------------------------------------------------------- |
+| `css`         | Declarations for the frame around the content, as the site styles the block   |
+| `footer.text` | A line below the content that the site adds when rendering; `{prop}` fills in |
+| `footer.icon` | An icon before it (see [Icons](#icons))                                       |
+| `footer.when` | A prop that must be filled for the footer to show                             |
+| `footer.css`  | Declarations for the footer                                                   |
+
+Like a text style's `css`, the frame is only the editor's picture of the
+block: the site's component still draws the published page. A block that
+has no `children`, or is `inline`, cannot have a frame.
+
+`textDecorations` styles text the site restyles when it renders, such as a
+word it sets in small capitals. Only the editor's display changes; the
+document keeps the text as typed, and code is left alone:
+
+```ts
+textDecorations: {
+  // The site writes LORD as <span class="small-caps">Lord</span>.
+  lord: {
+    pattern: "(?<=L)ORD",
+    css: "font-variant: small-caps; text-transform: lowercase",
+  },
+},
+```
+
+`pattern` is a JavaScript regular expression without slashes (`flags` adds
+flags besides `g`, such as `i`), and every match is styled with `css`. A
+pattern that does not compile, or that matches empty text, is an error at
+startup.
+
 ## Trees (menus)
 
 `fields.tree` edits nested data such as a navigation menu. Each node has the

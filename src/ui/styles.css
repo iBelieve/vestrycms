@@ -2156,6 +2156,105 @@ button.v-table__toggle:hover {
   padding: 8px;
   min-height: 60px;
 }
+/* A block with a frame: drawn as the site draws it, with its name and
+   buttons in a bar over its top edge while the pointer is over it, the
+   caret is in it or it is selected (the innermost such block only). */
+.v-live {
+  position: relative;
+  margin: 1em 0;
+  border-radius: 3px;
+  outline: 1px dashed transparent;
+  outline-offset: 3px;
+  transition: outline-color 0.12s;
+}
+.v-live:hover:not(:has(.v-live:hover)),
+.v-live.is-active:not(:has(.v-live.is-active)) {
+  outline-color: var(--v-border-strong);
+}
+.v-live.is-selected {
+  outline: 2px solid var(--v-primary);
+}
+.v-live__bar {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  transform: translateY(calc(-100% - 2px));
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 4px;
+  font-family: var(--v-font);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--v-text);
+  background: var(--v-surface);
+  border: 1px solid var(--v-border-strong);
+  border-radius: var(--v-radius);
+  box-shadow: var(--v-shadow-sm);
+  user-select: none;
+  cursor: grab;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.v-live:hover:not(:has(.v-live:hover)) > .v-live__bar,
+.v-live.is-active:not(:has(.v-live.is-active)) > .v-live__bar,
+.v-live.is-selected > .v-live__bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+.v-live__grip {
+  display: grid;
+  place-items: center;
+  color: var(--v-text-faint);
+}
+.v-live__grip svg {
+  width: 14px;
+  height: 14px;
+}
+.v-live__name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px 0 2px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.v-live__name svg {
+  width: 13px;
+  height: 13px;
+  color: #3730a3;
+}
+.v-live__frame > .v-prose-nested {
+  padding: 0;
+  min-height: 1.7em;
+}
+.v-live__frame > .v-prose-nested > * > :first-child {
+  margin-top: 0;
+}
+.v-live__frame > .v-prose-nested > * > :last-child {
+  margin-bottom: 0;
+}
+.v-live__footer {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin-top: 1em;
+  user-select: none;
+}
+.v-live__footer svg {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+}
+/* No hover on touch screens: the bar shows while the caret is in the
+   block, and an outline marks every framed block. */
+@media (hover: none) {
+  .v-live {
+    outline-color: var(--v-border);
+  }
+}
 .v-inline-component {
   display: inline;
   background: #eef2ff;

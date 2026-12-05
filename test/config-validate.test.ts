@@ -6,7 +6,12 @@ import {
   singleton,
 } from "../src/config/index.js";
 import { validateConfig } from "../src/config/validate.js";
-import type { CollectionConfig, VestryConfig } from "../src/config/types.js";
+import type {
+  CollectionConfig,
+  ComponentConfig,
+  TextDecorationConfig,
+  VestryConfig,
+} from "../src/config/types.js";
 
 const repo = { owner: "o", name: "r" };
 const posts = (overrides: Partial<CollectionConfig> = {}): VestryConfig =>
@@ -446,6 +451,93 @@ describe("validateConfig", () => {
         defineConfig({ repo, components: { Callout: { icon: 4 as never } } }),
       ),
     ).toThrow('component "Callout" icon must be an icon name');
+  });
+
+  it("checks component frames", () => {
+    const withComponent = (c: ComponentConfig) =>
+      defineConfig({ repo, components: { Passage: c } });
+    const footer = { text: "Open {reference}", when: "reference" };
+    const props = { reference: fields.text() };
+    expect(() =>
+      validateConfig(
+        withComponent({
+          children: true,
+          props,
+          frame: {
+            css: "padding: 1rem",
+            footer: { ...footer, icon: "square-arrow-out-up-right" },
+          },
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateConfig(withComponent({ props, frame: { css: "x: y" } })),
+    ).toThrow('component "Passage" frame: only a block with children');
+    expect(() =>
+      validateConfig(
+        withComponent({ children: "text", inline: true, frame: {} }),
+      ),
+    ).toThrow("only a block with children (and not inline)");
+    expect(() =>
+      validateConfig(
+        withComponent({
+          children: true,
+          frame: { footer: { ...footer, when: "verse" } },
+          props,
+        }),
+      ),
+    ).toThrow('frame.footer.when: "verse" is not one of its props');
+    expect(() =>
+      validateConfig(
+        withComponent({
+          children: true,
+          frame: { footer: { text: "", icon: "nope" } },
+        }),
+      ),
+    ).toThrow("frame.footer: text is required");
+    expect(() =>
+      validateConfig(
+        withComponent({
+          children: true,
+          frame: { footer: { text: "Go", icon: "nope" } },
+        }),
+      ),
+    ).toThrow('frame.footer.icon is "nope"');
+    expect(() =>
+      validateConfig(
+        withComponent({
+          children: true,
+          frame: { footer: { text: "{reference|nope}" } },
+        }),
+      ),
+    ).toThrow('unknown filter "nope"');
+  });
+
+  it("checks text decorations' patterns", () => {
+    const withDecoration = (d: TextDecorationConfig) =>
+      defineConfig({ repo, textDecorations: { lord: d } });
+    expect(() =>
+      validateConfig(
+        withDecoration({
+          pattern: "(?<=L)ORD",
+          css: "font-variant: small-caps",
+        }),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateConfig(withDecoration({ pattern: "(", css: "color: red" })),
+    ).toThrow('textDecorations "lord": Invalid regular expression');
+    expect(() =>
+      validateConfig(
+        withDecoration({ pattern: "a", flags: "q", css: "color: red" }),
+      ),
+    ).toThrow(/textDecorations "lord": Invalid flags/);
+    expect(() =>
+      validateConfig(withDecoration({ pattern: "x*", css: "color: red" })),
+    ).toThrow('textDecorations "lord": the pattern matches empty text');
+    expect(() =>
+      validateConfig(withDecoration({ pattern: "x", css: "" })),
+    ).toThrow('textDecorations "lord": css is required');
   });
 
   it("accepts fixedEntries, readOnly and dashboard only as true or false", () => {

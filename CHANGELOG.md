@@ -3,6 +3,20 @@
 Notable changes to Vestry. Versions follow [semantic versioning](https://semver.org);
 while Vestry is below 1.0, a minor version may change behaviour.
 
+## Unreleased
+
+### Added
+
+- **Live blocks.** A component that wraps rich text can have a `frame`: the
+  editor then draws its content as the site draws the block (`css`), with
+  an optional footer line built from its settings, and shows its name,
+  settings, remove button and drag handle in a bar only while the pointer
+  is over it, the caret is in it or it is selected.
+- **Text decorations.** `textDecorations` styles text in the editor that
+  the site restyles when it renders, such as `LORD` in small capitals,
+  without changing what is saved.
+- The `square-arrow-out-up-right` icon.
+
 ## 0.9.0
 
 ### Added

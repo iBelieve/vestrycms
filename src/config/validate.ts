@@ -8,6 +8,7 @@ import {
   parsePathPattern,
   templateError,
 } from "../core/paths.js";
+import { decorationRegExp } from "./decorations.js";
 import { ICON_NAMES, isIconName } from "./icons.js";
 import { isLogoUrl } from "./logo.js";
 import type {
@@ -193,6 +194,7 @@ export function validateConfig(config: VestryConfig) {
     checkComponent(name, component);
 
   checkForms(config.forms);
+  checkTextDecorations(config.textDecorations);
 
   try {
     JSON.stringify(config);
@@ -470,4 +472,36 @@ function checkComponent(name: string, component: ComponentConfig) {
     [...Object.entries(props), ...nestedFields(props)],
     "it is only for a collection's top-level fields",
   );
+  checkFrame(name, component);
+}
+
+/** A frame draws a block's rich text content, so the block must have some. */
+function checkFrame(name: string, component: ComponentConfig) {
+  const frame = component.frame;
+  if (!frame) return;
+  const what = `component "${name}" frame`;
+  if (!component.children || component.inline)
+    fail(`${what}: only a block with children (and not inline) has a frame`);
+  const footer = frame.footer;
+  if (!footer) return;
+  if (!footer.text) fail(`${what}.footer: text is required`);
+  checkTemplate(`${what}.footer.text`, footer.text);
+  checkIcon(`${what}.footer.icon`, footer.icon);
+  if (footer.when !== undefined && !component.props?.[footer.when])
+    fail(`${what}.footer.when: "${footer.when}" is not one of its props`);
+}
+
+/** Each decoration's pattern compiles, and cannot match nothing. */
+function checkTextDecorations(decorations: VestryConfig["textDecorations"]) {
+  for (const [key, d] of Object.entries(decorations ?? {})) {
+    const what = `textDecorations "${key}"`;
+    if (!d.css) fail(`${what}: css is required`);
+    let re: RegExp | undefined;
+    try {
+      re = decorationRegExp(d);
+    } catch (e) {
+      fail(`${what}: ${(e as Error).message}`);
+    }
+    if (re?.test("")) fail(`${what}: the pattern matches empty text`);
+  }
 }

@@ -34,12 +34,20 @@ export function MarkdownField({
         ][],
       ),
       textStyles: config.textStyles,
+      textDecorations: config.textDecorations,
       toRepoPath: () => null,
       toDocPath: (p) => p,
       filePath: file,
       assetUrl: api.fileUrl,
     }),
-    [components, config.components, config.textStyles, file, api.fileUrl],
+    [
+      components,
+      config.components,
+      config.textStyles,
+      config.textDecorations,
+      file,
+      api.fileUrl,
+    ],
   );
   return (
     <RichTextEditor

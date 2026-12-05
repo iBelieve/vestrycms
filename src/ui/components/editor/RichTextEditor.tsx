@@ -203,6 +203,7 @@ function useMdxEditor(
         resolveSrc: (src) => env.resolveImage?.(src) ?? src,
         placeholder,
         textStyles: env.textStyles,
+        textDecorations: env.textDecorations,
       }),
     [env, placeholder],
   );
