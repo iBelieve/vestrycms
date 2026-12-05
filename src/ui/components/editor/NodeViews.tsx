@@ -1,19 +1,27 @@
 import {
   NodeViewContent,
   NodeViewWrapper,
+  useEditorState,
   type ReactNodeViewProps,
 } from "@tiptap/react";
 import {
   ChevronDown,
   ChevronRight,
   CodeXml,
+  GripVertical,
   Settings2,
   Trash,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComponentConfig, Field, Schema } from "../../../config/types.js";
+import type {
+  ComponentConfig,
+  ComponentFrame,
+  Field,
+  Schema,
+} from "../../../config/types.js";
+import { fillTemplate } from "../../../core/paths.js";
 import { isRawExpression } from "../../../mdx/types.js";
-import { cx, fieldLabel, summarizeProps } from "../../lib/utils.js";
+import { cssToStyle, cx, fieldLabel, summarizeProps } from "../../lib/utils.js";
 import { Icon } from "../Icon.js";
 import { Button, Modal } from "../ui.js";
 import { CodeInput } from "../fields/CodeInput.js";
@@ -145,7 +153,17 @@ function PropsForm({
   );
 }
 
-export function ComponentNodeView({
+export function ComponentNodeView(props: ReactNodeViewProps) {
+  const env = useEditorEnv();
+  const frame = env.components[String(props.node.attrs.name)]?.frame;
+  return frame ? (
+    <LiveBlockView {...props} frame={frame} />
+  ) : (
+    <BlockView {...props} />
+  );
+}
+
+function BlockView({
   node,
   updateAttributes,
   deleteNode,
@@ -211,6 +229,142 @@ export function ComponentNodeView({
       )}
       <BlockBody block={block} />
     </NodeViewWrapper>
+  );
+}
+
+/**
+ * A block with a `frame`: its content drawn as the site draws the block,
+ * with its name and buttons in a bar that shows while the pointer is over
+ * it, the caret is in it or it is selected. Settings open in a dialog.
+ */
+function LiveBlockView({
+  node,
+  editor,
+  getPos,
+  updateAttributes,
+  deleteNode,
+  selected,
+  frame,
+}: ReactNodeViewProps & { frame: ComponentFrame }) {
+  const env = useEditorEnv();
+  const commitProps = useCallback(
+    (p: Record<string, unknown>) => updateAttributes({ props: p }),
+    [updateAttributes],
+  );
+  const block = describeBlock(node, env.components);
+  const { config, schema, props, hasProps } = block;
+  const [editing, setEditing] = useState(false);
+  const active = useEditorState({
+    editor,
+    selector: ({ editor }) => {
+      const pos = nodePosition(getPos);
+      if (pos === undefined) return false;
+      const { from, to } = editor.state.selection;
+      return from > pos && to < pos + node.nodeSize;
+    },
+  });
+  const label = config?.label ?? block.name;
+
+  return (
+    <NodeViewWrapper
+      className={cx("v-live", selected && "is-selected", active && "is-active")}
+    >
+      <div className="v-live__bar" contentEditable={false} data-drag-handle="">
+        <span className="v-live__grip" title="Drag to move">
+          <GripVertical />
+        </span>
+        <span className="v-live__name">
+          <Icon name={config?.icon ?? "box"} />
+          {label}
+        </span>
+        {hasProps && (
+          <Button
+            variant="ghost"
+            size="xs"
+            icon
+            title="Edit settings"
+            onClick={() => setEditing(true)}
+          >
+            <Settings2 />
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="xs"
+          icon
+          title="Remove block"
+          onClick={deleteNode}
+        >
+          <Trash />
+        </Button>
+      </div>
+      <div className="v-live__frame" style={cssToStyle(frame.css)}>
+        <NodeViewContent className="v-prose v-prose-nested" />
+        <FrameFooter frame={frame} props={props} />
+      </div>
+      {editing && (
+        <Modal
+          title={`${label} settings`}
+          onClose={() => setEditing(false)}
+          footer={
+            <Button variant="primary" onClick={() => setEditing(false)}>
+              Done
+            </Button>
+          }
+        >
+          <PropsForm schema={schema} props={props} onChange={commitProps} />
+        </Modal>
+      )}
+    </NodeViewWrapper>
+  );
+}
+
+/** The node's position, or undefined once it has left the document. */
+function nodePosition(getPos: ReactNodeViewProps["getPos"]) {
+  try {
+    const pos = getPos();
+    return typeof pos === "number" ? pos : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The frame's footer, filled from the block's settings, when it shows. */
+export function frameFooterText(
+  frame: ComponentFrame,
+  props: Record<string, unknown>,
+): string | null {
+  const footer = frame.footer;
+  if (!footer) return null;
+  if (footer.when !== undefined && isBlank(props[footer.when])) return null;
+  return fillTemplate(footer.text, props);
+}
+
+const isBlank = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  value === false ||
+  (typeof value === "string" && value.trim() === "") ||
+  (Array.isArray(value) && value.length === 0);
+
+function FrameFooter({
+  frame,
+  props,
+}: {
+  frame: ComponentFrame;
+  props: Record<string, unknown>;
+}) {
+  const text = frameFooterText(frame, props);
+  if (text === null) return null;
+  return (
+    <div
+      className="v-live__footer"
+      contentEditable={false}
+      style={cssToStyle(frame.footer?.css)}
+    >
+      {frame.footer?.icon && <Icon name={frame.footer.icon} />}
+      {text}
+    </div>
   );
 }
 

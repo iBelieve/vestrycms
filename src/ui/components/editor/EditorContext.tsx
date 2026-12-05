@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type {
   ComponentConfig,
+  TextDecorationConfig,
   TextStyleConfig,
 } from "../../../config/types.js";
 
@@ -9,6 +10,8 @@ export interface EditorEnv {
   components: Record<string, ComponentConfig>;
   /** The site's text styles, offered in the Styles menu. */
   textStyles?: Record<string, TextStyleConfig>;
+  /** Text the site restyles when rendering, styled the same in the editor. */
+  textDecorations?: Record<string, TextDecorationConfig>;
   /** Resolve an image/file reference in the document to a repository path. */
   toRepoPath: (src: string) => string | null;
   /** Repository path → reference to write into the document. */

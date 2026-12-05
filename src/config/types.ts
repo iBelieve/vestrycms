@@ -505,6 +505,56 @@ export interface ComponentConfig {
   children?: boolean | "text";
   /** Render inline (within a paragraph) rather than as a block. */
   inline?: boolean;
+  /**
+   * Shows a block that wraps rich text (`children`) live in the editor:
+   * its content is drawn in a frame styled as the site draws the block,
+   * and the block's name, settings, remove button and drag handle appear
+   * only when the pointer is over it or it is selected.
+   */
+  frame?: ComponentFrame;
+}
+
+/** How a block that wraps rich text looks in the editor (`ComponentConfig.frame`). */
+export interface ComponentFrame {
+  /**
+   * CSS declarations for the box around the block's content, as the site
+   * styles the component, e.g. `border: 2px solid #6b7280; padding: 1rem`.
+   */
+  css?: string;
+  /**
+   * A line drawn below the content that is not part of it, as the site
+   * adds one when it renders the block (a link built from a setting, say).
+   */
+  footer?: ComponentFrameFooter;
+}
+
+export interface ComponentFrameFooter {
+  /** The text, with `{prop}` placeholders filled from the block's settings. */
+  text: string;
+  /** An icon before the text, as for a collection's `icon`. */
+  icon?: string;
+  /** A setting that must be filled for the footer to show, e.g. `reference`. */
+  when?: string;
+  /** CSS declarations for the footer, e.g. `text-align: right`. */
+  css?: string;
+}
+
+/**
+ * Text the editor shows styled because the site restyles it when rendering
+ * (for example `LORD` in small capitals). Only the editor's display
+ * changes: the document keeps the text as typed.
+ */
+export interface TextDecorationConfig {
+  /**
+   * A JavaScript regular expression, without slashes; every match is
+   * styled. Use a lookbehind or lookahead to style part of a word:
+   * `(?<=L)ORD` styles the `ORD` of `LORD`.
+   */
+  pattern: string;
+  /** Regular expression flags besides `g`, e.g. `i` or `u`. */
+  flags?: string;
+  /** CSS declarations for the matched text, e.g. `font-variant: small-caps`. */
+  css: string;
 }
 
 /** A named inline style for rich text: a class on a `<span>`. */
@@ -679,6 +729,11 @@ export interface VestryConfig {
    * style's class.
    */
   textStyles?: Record<string, TextStyleConfig>;
+  /**
+   * Text the rich text editor shows styled, keyed by a name of your
+   * choosing, because the site restyles it when rendering. Display only.
+   */
+  textDecorations?: Record<string, TextDecorationConfig>;
   assets?: Record<string, AssetContainerConfig>;
   /** Optional navigation grouping; defaults to Collections / Singletons / Assets. */
   navigation?: NavigationGroup[];

@@ -49,6 +49,7 @@ export const ICON_NAMES = [
   "shopping-cart",
   "sparkles",
   "square",
+  "square-arrow-out-up-right",
   "sun",
   "table",
   "tag",

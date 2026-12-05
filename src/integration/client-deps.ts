@@ -22,6 +22,8 @@ export const clientDependencies = [
   "@tiptap/extension-superscript",
   "@tiptap/extension-table",
   "@tiptap/extensions",
+  "@tiptap/pm/state",
+  "@tiptap/pm/view",
   "@tiptap/react",
   "@tiptap/starter-kit",
   "@uiw/react-codemirror",

@@ -261,6 +261,7 @@ export function bodyEnv({
   return {
     components,
     textStyles: config.textStyles,
+    textDecorations: config.textDecorations,
     imageDirectory: images?.directory,
     toRepoPath,
     toDocPath: (repoPath) =>

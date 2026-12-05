@@ -3,7 +3,10 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import { Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
-import type { TextStyleConfig } from "../../../config/types.js";
+import type {
+  TextDecorationConfig,
+  TextStyleConfig,
+} from "../../../config/types.js";
 import {
   FootnoteDefinition,
   FootnoteReference,
@@ -20,6 +23,7 @@ import {
   Small,
   TextClass,
 } from "./extensions.js";
+import { TextDecorations } from "./text-decorations.js";
 
 export interface EditorExtensionOptions {
   /** Maps a stored image path to a URL the browser can load. */
@@ -27,6 +31,8 @@ export interface EditorExtensionOptions {
   placeholder?: string;
   /** The site's text styles, to preview styled spans. */
   textStyles?: Record<string, TextStyleConfig>;
+  /** Text the site restyles when rendering, styled the same here. */
+  textDecorations?: Record<string, TextDecorationConfig>;
 }
 
 /**
@@ -62,5 +68,8 @@ export function editorExtensions(options: EditorExtensionOptions = {}) {
     HardBreakMarks,
     FootnoteDefinition,
     FootnoteReference,
+    TextDecorations.configure({
+      decorations: options.textDecorations ?? {},
+    }),
   ];
 }
