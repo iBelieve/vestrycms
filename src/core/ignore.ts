@@ -52,8 +52,10 @@ function toRegExp(pattern: string): RegExp {
     source += part;
     i = next;
   }
-  // Matching a directory ignores everything beneath it.
-  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}(?:/.*)?$`);
+  // A pattern matches a whole path: what is beneath a directory it matches
+  // is ignored because the directory is (see `ignoreMatcher`), and a
+  // negation re-includes only what it names.
+  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}$`);
 }
 
 /**
