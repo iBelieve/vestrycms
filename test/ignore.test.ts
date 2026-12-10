@@ -53,6 +53,14 @@ describe("ignoreMatcher", () => {
     expect(ignored("src/content/keep.md")).toBe(true);
   });
 
+  it("re-includes with a negation only what it names", () => {
+    // Everything but `docs/`, whose files are ignored all the same.
+    const only = ignoreMatcher("*\n!docs\n");
+    expect(only("docs")).toBe(false);
+    expect(only("docs/a.md")).toBe(true);
+    expect(only("src/a.md")).toBe(true);
+  });
+
   it("supports character classes and escapes", () => {
     expect(ignored("src/App.tsx")).toBe(true);
     expect(ignored("src/App.jsx")).toBe(true);

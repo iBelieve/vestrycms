@@ -943,12 +943,25 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
   component children). Prettier skips that directory. Record a known gap as
   an `it.fails` test and move it into the fixtures once fixed.
 - `test/mdx.property.test.ts`: [fast-check](https://fast-check.dev) property
-  tests. Generated editor documents must save and reload with every block,
-  character and mark, and a saved file must save back unchanged. A failure
-  prints a shrunk counterexample and a seed; cases marked `KNOWN` are
-  upstream quirks the generators steer around.
-- `test/core.property.test.ts`: paths, slugs, date prefixes, asset references
-  and frontmatter read back what they write.
+  tests. Generated editor documents (with images, links, components in
+  blocks and in running text) must save and reload with every block,
+  character and mark, and a saved file must save back unchanged, also when
+  Prettier formats it on the way. A failure prints a shrunk counterexample
+  and a seed; cases marked `KNOWN` are upstream quirks the generators steer
+  around.
+- `test/core.property.test.ts`: paths, slugs, date prefixes, upload file
+  names, asset references (kept as written, and still naming the same file
+  when an entry moves), renamed references, the sort order and frontmatter
+  read back what they write.
+- `test/rebase.property.test.ts`: moving a document to another folder keeps
+  each relative image, prop and import naming the same file.
+- `test/ignore.property.test.ts`: the `.prettierignore` matcher ignores what
+  `git check-ignore` does, for generated patterns and paths.
+- `test/cache.property.test.ts` and `test/service.property.test.ts`:
+  model-based tests (`fc.commands`). Runs of cache operations, and of
+  creates, edits (including over a newer version), renames and deletes
+  through `ContentService` on an in-memory source, must leave the same
+  state as a plain model, with references following each rename.
 - `test/editor-schema.test.ts`: the same fixtures pass through the editor's
   Tiptap schema (`src/ui/components/editor/schema.ts`) without losing node
   types or attributes, so a page saved from the editor matches its source.

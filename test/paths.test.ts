@@ -222,6 +222,17 @@ describe("safeFileName", () => {
     expect(safeFileName("???.png")).toBe("file.png");
     expect(safeFileName("")).toBe("file");
   });
+
+  it("never names a directory or a hidden file", () => {
+    expect(safeFileName("..")).toBe("file");
+    expect(safeFileName(".env")).toBe("file.env");
+    expect(safeFileName("notes..txt.")).toBe("notes.txt");
+  });
+
+  it("cleans the extension too", () => {
+    expect(safeFileName("scan.P D F")).toBe("scan.p-d-f");
+    expect(safeFileName("a.(b)")).toBe("a.b");
+  });
 });
 
 describe("relative paths", () => {

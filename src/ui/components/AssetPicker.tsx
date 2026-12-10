@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { joinPath, safeFileName } from "../../core/paths.js";
+import { extname, joinPath, safeFileName } from "../../core/paths.js";
 import type { VestryConfig } from "../../config/types.js";
 import type { AssetItem } from "../../core/service.js";
 import { fileToBase64 } from "../api.js";
@@ -172,7 +172,8 @@ function usePickerUpload({
 
   async function upload(files: File[]) {
     const list = files.filter(
-      (f) => !accept || accept.includes(f.name.split(".").pop()!.toLowerCase()),
+      // By the extension the file is stored with.
+      (f) => !accept || accept.includes(extname(safeFileName(f.name))),
     );
     if (!list.length) {
       toast("error", "That file type isn't accepted here.");

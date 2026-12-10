@@ -84,6 +84,7 @@ function propertyKey(key: ES.Property["key"]): string {
 
 const IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const PRINT_WIDTH = 80;
+const keyOf = (k: string) => (IDENT.test(k) ? k : JSON.stringify(k));
 
 /**
  * Serialize a JSON value (or RawExpression) to JS source for a JSX attribute,
@@ -107,6 +108,50 @@ export function valueToSource(value: unknown, indent = "", column = 0): string {
   return JSON.stringify(value) ?? "null";
 }
 
+/**
+ * Like `valueToSource`, but all on one line, for an attribute of a component
+ * in running text. MDX reads a line of a paragraph that starts with `{` as an
+ * expression of its own, so an object on a line of its own inside an
+ * array (`[\n  { a: 1 },\n]`) would end the paragraph mid-attribute.
+ */
+export function valueToInlineSource(value: unknown): string {
+  if (Array.isArray(value))
+    return `[${value.map(valueToInlineSource).join(", ")}]`;
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+    if (!entries.length) return "{}";
+    const items = entries.map(
+      ([k, v]) => `${keyOf(k)}: ${valueToInlineSource(v)}`,
+    );
+    return `{ ${items.join(", ")} }`;
+  }
+  return valueToSource(value);
+}
+
+/**
+ * A raw expression over several lines that is only JSON, as the value it
+ * holds, so that it can be written on one line: the panel's code input
+ * shows a prop it has no field for as indented JSON, and saves it so once
+ * edited. Any other value is returned as it is.
+ */
+export function jsonValueOf(value: unknown): unknown {
+  if (!isRawExpression(value) || !value.$raw.includes("\n")) return value;
+  try {
+    return JSON.parse(value.$raw) as unknown;
+  } catch {
+    return value;
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !isRawExpression(value) &&
+    !(value instanceof Date)
+  );
+}
+
 function arraySource(value: unknown[], indent: string, column: number): string {
   if (!value.length) return "[]";
   const inner = `${indent}  `;
@@ -127,7 +172,6 @@ function objectSource(
   const entries = Object.entries(value).filter(([, v]) => v !== undefined);
   if (!entries.length) return "{}";
   const inner = `${indent}  `;
-  const keyOf = (k: string) => (IDENT.test(k) ? k : JSON.stringify(k));
   // Like Prettier: a flat object that fits on one line stays on one line.
   if (entries.every(([, v]) => isScalar(v))) {
     const oneLine = `{ ${entries.map(([k, v]) => `${keyOf(k)}: ${valueToSource(v)}`).join(", ")} }`;

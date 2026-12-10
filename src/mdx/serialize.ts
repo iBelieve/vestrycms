@@ -17,8 +17,19 @@ import {
   type Info,
   type State,
 } from "mdast-util-to-markdown";
-import { isPlainString, valueToSource } from "./expressions.js";
-import type { ComponentRegistry, ImportSpec, PMMark, PMNode } from "./types.js";
+import {
+  isPlainString,
+  jsonValueOf,
+  valueToInlineSource,
+  valueToSource,
+} from "./expressions.js";
+import {
+  isRawExpression,
+  type ComponentRegistry,
+  type ImportSpec,
+  type PMMark,
+  type PMNode,
+} from "./types.js";
 
 type AnyNode =
   | Md.Nodes
@@ -39,6 +50,8 @@ interface Uses {
   components: Set<string>;
   /** Identifier-like words in expressions, attribute values and ESM. */
   identifiers: Set<string>;
+  /** Whether what is being written is in a table cell. */
+  inCell?: boolean;
 }
 
 /**
@@ -531,11 +544,12 @@ function table(node: PMNode, used: Uses): Md.Table {
         if (i > 0) inline.push({ type: "hardBreak" });
         inline.push(...(p.type === "paragraph" ? (p.content ?? []) : [p]));
       });
+      const cellUses = { ...used, inCell: true };
       return {
         type: "tableCell",
         children: htmlBreaks(
-          inlines(inline, used),
-          used,
+          inlines(inline, cellUses),
+          cellUses,
         ) as Md.PhrasingContent[],
       };
     }),
@@ -552,30 +566,49 @@ function propsToAttributes(
   const spreads = (node.attrs?.spreads ?? []) as string[];
   const attrs: (MdxJsxAttribute | MdxJsxExpressionAttribute)[] = [];
   for (const [name, value] of Object.entries(props)) {
-    if (value === undefined) continue;
-    if (value === true) {
-      attrs.push({ type: "mdxJsxAttribute", name, value: null });
-    } else if (isPlainString(value)) {
-      attrs.push({ type: "mdxJsxAttribute", name, value });
-    } else {
-      // Block components print each attribute on its own line, indented
-      // two spaces, so the value is laid out for that column. The library
-      // indents the expression's later lines by those two spaces itself
-      // (MDX takes them off again when it reads the file).
-      const source = valueToSource(value, "", inline ? 0 : 2);
-      scan(source, used);
-      attrs.push({
-        type: "mdxJsxAttribute",
-        name,
-        value: { type: "mdxJsxAttributeValueExpression", value: source },
-      });
-    }
+    if (value !== undefined) attrs.push(attribute(name, value, used, inline));
   }
   for (const s of spreads) {
     scan(s, used);
     attrs.push({ type: "mdxJsxExpressionAttribute", value: s });
   }
   return attrs;
+}
+
+/** A prop as a JSX attribute: bare when true, a string, or an expression. */
+function attribute(
+  name: string,
+  prop: unknown,
+  used: Uses,
+  inline: boolean,
+): MdxJsxAttribute {
+  // In running text a line break can end the paragraph (or the heading or
+  // table row), so code over several lines that is only JSON is written as
+  // the value it holds.
+  const value = inline ? jsonValueOf(prop) : prop;
+  if (value === true) return { type: "mdxJsxAttribute", name, value: null };
+  // A table row ends at a carriage return, and a cell at a `|`.
+  if (isPlainString(value) && !(used.inCell && /[|\r]/.test(value)))
+    return { type: "mdxJsxAttribute", name, value };
+  // Block components print each attribute on its own line, indented two
+  // spaces, so the value is laid out for that column. The library indents
+  // the expression's later lines by those two spaces itself (MDX takes them
+  // off again when it reads the file). In running text, the value stays on
+  // one line (see `valueToInlineSource`).
+  let source = inline
+    ? valueToInlineSource(value)
+    : valueToSource(value, "", 2);
+  // A table ends a cell at any `|` that isn't escaped, even in an
+  // attribute. In a literal, a pipe is in a string, where `\|` is a pipe
+  // too. (A raw expression is kept as the file had it.)
+  if (used.inCell && !isRawExpression(value))
+    source = source.replaceAll("|", "\\|");
+  scan(source, used);
+  return {
+    type: "mdxJsxAttribute",
+    name,
+    value: { type: "mdxJsxAttributeValueExpression", value: source },
+  };
 }
 
 function jsxElement(
