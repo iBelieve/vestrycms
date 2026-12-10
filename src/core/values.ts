@@ -186,7 +186,12 @@ export function assetToRepoPath(
   return joinPath(dir, value);
 }
 
-/** Repository path → the reference written into the content file. */
+/**
+ * Repository path → the reference written into the content file, in the
+ * field's `storeAs` form. Where that form would read back as another file
+ * (a URL for a file outside `public/`, say), a relative path, which names
+ * any file, is written instead.
+ */
 export function repoPathToAsset(
   field: AssetLike,
   repoPath: string,
@@ -194,6 +199,14 @@ export function repoPathToAsset(
 ): string {
   if (isRemoteUrl(repoPath)) return repoPath;
   const n = normalizePath(repoPath);
+  const stored = storedForm(field, n, filePath);
+  return assetToRepoPath(field, stored, filePath) === n
+    ? stored
+    : relativePath(dirname(filePath), n);
+}
+
+/** A normalized repository path in the field's `storeAs` form. */
+function storedForm(field: AssetLike, n: string, filePath: string): string {
   const url = n.startsWith("public/")
     ? `/${n.slice("public/".length)}`
     : `/${n}`;

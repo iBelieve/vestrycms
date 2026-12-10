@@ -4,14 +4,17 @@
  */
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { fields } from "../src/config/index.js";
 import { parseEntry, serializeEntry } from "../src/core/entries.js";
 import {
   dateFromSlug,
   entryPath,
+  isSafeRepoPath,
   isSafeSlug,
   parsePathPattern,
   relativePath,
   resolveRelative,
+  safeFileName,
   slugFromPath,
   slugify,
   slugWithDate,
@@ -19,8 +22,12 @@ import {
 } from "../src/core/paths.js";
 import {
   assetToRepoPath,
+  assetsToRepoPaths,
+  assetsToStored,
+  compareSortValues,
   defaultStorage,
   repoPathToAsset,
+  rewriteReferences,
 } from "../src/core/values.js";
 
 fc.configureGlobal({ numRuns: Number(process.env.FC_RUNS) || 200 });
@@ -165,6 +172,23 @@ describe("public URLs", () => {
     ).toBe("c.png");
   });
 
+  it("writes a file outside public/ as a relative path, not a URL", () => {
+    const field = { directory: "public/images" };
+    const file = "src/content/posts/b.md";
+    const stored = repoPathToAsset(field, "src/content/posts/x.png", file);
+    expect(stored).toBe("./x.png");
+    expect(assetToRepoPath(field, stored, file)).toBe(
+      "src/content/posts/x.png",
+    );
+    expect(
+      repoPathToAsset(
+        { directory: "public/images", storeAs: "repo" },
+        "assets/z.png",
+        "src/content/c.md",
+      ),
+    ).toBe("../../assets/z.png");
+  });
+
   it("keeps a protocol-relative URL", () => {
     const field = { directory: "public/shots" };
     const url = "//cdn.example.com/a.png";
@@ -251,4 +275,172 @@ describe("frontmatter", () => {
       );
     },
   );
+});
+
+describe("uploaded file names", () => {
+  const nameArb = fc.oneof(
+    fc.string({ unit: "grapheme", maxLength: 16 }),
+    fc
+      .array(fc.constantFrom(..."aZ9 ._-/\\é()ü", ".", ".."), { maxLength: 8 })
+      .map((cs) => cs.join("")),
+  );
+
+  it("stores any name as a safe, lower-case file name, and only once", () => {
+    fc.assert(
+      fc.property(nameArb, (name) => {
+        const safe = safeFileName(name);
+        expect(safe).toMatch(/^[a-z0-9._-]+$/);
+        expect(isSafeRepoPath(`public/files/${safe}`)).toBe(true);
+        expect(safeFileName(safe)).toBe(safe);
+      }),
+    );
+  });
+});
+
+describe("sort order", () => {
+  const sortValue = fc.oneof(
+    fc.integer({ min: -3, max: 3 }),
+    fc.double({ noNaN: true, min: -3, max: 3 }),
+    fc.constantFrom("", "a", "B", "10", "9", "123a", "2026-11-13"),
+    fc.boolean(),
+    fc.constant(null),
+    fc.constant(undefined),
+    fc.constantFrom(
+      new Date("2026-11-13T00:00:00Z"),
+      new Date("2025-01-01T00:00:00Z"),
+    ),
+    fc.constantFrom([], [""], ["a"], [null, ""]),
+  );
+
+  it.each([1, -1])("is a total order (direction %i)", (dir) => {
+    fc.assert(
+      fc.property(sortValue, sortValue, sortValue, (a, b, c) => {
+        const cmp = (x: unknown, y: unknown) =>
+          Math.sign(compareSortValues(x, y, dir));
+        expect(cmp(a, a)).toBe(0);
+        expect(cmp(a, b)).toBe(-cmp(b, a) || 0);
+        if (cmp(a, b) <= 0 && cmp(b, c) <= 0)
+          expect(cmp(a, c)).toBeLessThanOrEqual(0);
+      }),
+    );
+  });
+});
+
+describe("asset references on save", () => {
+  const entryFile = fc.constantFrom(
+    "src/content/posts/a.md",
+    "src/content/posts/2026/b.mdx",
+    "src/content/c.md",
+  );
+  /** References as a file may hold them, in any of the forms read. */
+  const storedArb = fc.oneof(
+    fc.constantFrom(
+      "./x.png",
+      "../images/y.png",
+      "../../assets/images/z.png",
+      "/images/x.png",
+      "/src/assets/images/x.png",
+      "src/assets/images/x.png",
+      "public/images/x.png",
+      "x.png",
+      "sub/x.png",
+      "https://example.org/x.png",
+      "//cdn.example.org/x.png",
+    ),
+    fileArb,
+  );
+  const fieldArb = fc.record({
+    directory: fc.constantFrom("public/images", "src/assets/images"),
+    storeAs: fc.constantFrom(
+      undefined,
+      "relative" as const,
+      "public" as const,
+      "repo" as const,
+      "filename" as const,
+    ),
+  });
+
+  it("writes back a reference nobody changed as the file had it", () => {
+    fc.assert(
+      fc.property(
+        fieldArb,
+        fc.array(storedArb, { minLength: 1, maxLength: 3 }),
+        entryFile,
+        (field, values, file) => {
+          const schema = {
+            image: fields.image(field),
+            gallery: fields.array(fields.image(field)),
+          };
+          const data = { image: values[0], gallery: values };
+          const written = new Map<string, string>();
+          const editor = assetsToRepoPaths(schema, data, file, written);
+          // A file named in two ways is written back in one of them.
+          fc.pre(new Set(editor.gallery as string[]).size === values.length);
+          expect(assetsToStored(schema, editor, file, written)).toEqual(data);
+        },
+      ),
+    );
+  });
+
+  it("still names the same file when the entry moves", () => {
+    fc.assert(
+      fc.property(
+        fieldArb,
+        storedArb,
+        entryFile,
+        entryFile,
+        (field, value, from, to) => {
+          const schema = { image: fields.image(field) };
+          const written = new Map<string, string>();
+          const editor = assetsToRepoPaths(
+            schema,
+            { image: value },
+            from,
+            written,
+          );
+          const moved = assetsToStored(schema, editor, to, written);
+          expect(assetsToRepoPaths(schema, moved, to).image).toBe(editor.image);
+        },
+      ),
+    );
+  });
+});
+
+describe("renamed references", () => {
+  const id = fc.constantFrom("a", "b", "c", "news/d");
+  const schema = {
+    author: fields.reference({ collection: "people" }),
+    other: fields.reference({ collection: "places" }),
+    editors: fields.array(fields.reference({ collection: "people" })),
+    meta: fields.object({ by: fields.reference({ collection: "people" }) }),
+  };
+  const dataArb = fc.record(
+    {
+      author: id,
+      other: id,
+      editors: fc.array(id, { maxLength: 3 }),
+      meta: fc.record({ by: id }),
+    },
+    { requiredKeys: [] },
+  );
+
+  it("follows a rename, and a rename back restores the data", () => {
+    fc.assert(
+      fc.property(dataArb, id, (data, from) => {
+        const to = "renamed";
+        const renamed = rewriteReferences(schema, data, "people", from, to);
+        const text = JSON.stringify(data);
+        const refersTo = (d: typeof data, slug: string) =>
+          [d.author, d.editors, d.meta?.by].flat().includes(slug as never);
+        expect(renamed !== null).toBe(refersTo(data, from));
+        if (!renamed) return;
+        expect(refersTo(renamed as typeof data, from)).toBe(false);
+        expect(renamed.other).toBe(data.other);
+        expect(rewriteReferences(schema, renamed, "people", to, from)).toEqual(
+          data,
+        );
+        expect(JSON.stringify(data)).toBe(text);
+      }),
+    );
+  });
 });

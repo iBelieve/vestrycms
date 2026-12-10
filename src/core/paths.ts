@@ -228,16 +228,18 @@ export function slugify(input: string): string {
  * uploads with it too, so both paths agree.
  */
 export function safeFileName(name: string): string {
-  const base = basename(name.replace(/\\/g, "/"));
-  const ext = extname(base);
-  const stem = base.slice(0, ext ? base.length - ext.length - 1 : undefined);
-  const cleanStem = stem
+  const clean = basename(name.replace(/\\/g, "/"))
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Za-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .toLowerCase();
-  return ext ? `${cleanStem || "file"}.${ext}` : cleanStem || "file";
+    .toLowerCase()
+    // One dot between the parts, none at the end: no `..`, which names a
+    // directory, and a name that reads the same when cleaned again.
+    .replace(/[.-]*\.[.-]*/g, ".")
+    .replace(/\.$/, "");
+  // Nor one at the start, which would hide the file.
+  return clean.startsWith(".") ? `file${clean}` : clean || "file";
 }
 
 const SLUG_DATE = /^(\d{4}-\d{2}-\d{2})-(?=.)/;
