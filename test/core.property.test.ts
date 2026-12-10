@@ -205,6 +205,9 @@ describe("frontmatter", () => {
       "",
       " lead",
       "trail ",
+      "Wait---",
+      "---",
+      "a\n---\nb",
     ),
   );
   const value = fc.letrec((tie) => ({
@@ -221,6 +224,14 @@ describe("frontmatter", () => {
     ),
   })).v;
 
+  /** A body, perhaps with rules (`---`) where frontmatter would close. */
+  const bodyArb = fc
+    .array(fc.constantFrom("Body text", "---", "***", "", "  ---", "a---"), {
+      maxLength: 5,
+    })
+    .map((lines) => lines.join("\n").trim())
+    .map((body) => (body ? `${body}\n` : ""));
+
   it.each(["md", "yaml", "json"] as const)(
     "reads back what a %s entry writes",
     (format) => {
@@ -230,8 +241,9 @@ describe("frontmatter", () => {
             fc.constantFrom("title", "date", "tags", "on", "n"),
             value,
           ),
-          (data) => {
-            const body = format === "md" ? "Body text\n" : "";
+          bodyArb,
+          (data, written) => {
+            const body = format === "md" ? written : "";
             const text = serializeEntry(format, { data, body });
             expect(parseEntry(format, text)).toEqual({ data, body });
           },

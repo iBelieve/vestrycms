@@ -4,8 +4,10 @@
  * reads; these cover what the serializer writes for arbitrary editor content.
  */
 import fc from "fast-check";
+import * as prettier from "prettier";
 import { describe, expect, it, vi } from "vitest";
-import { parseMdx, serializeMdx } from "../src/mdx/index.js";
+import { parseEntry, serializeEntry } from "../src/core/entries.js";
+import { keepDocument, parseMdx, serializeMdx } from "../src/mdx/index.js";
 import type { PMMark, PMNode } from "../src/mdx/types.js";
 
 // More runs locally with FC_RUNS=10000 pnpm test. A case takes a few
@@ -41,11 +43,30 @@ const SIMPLE_MARKS = [
   "subscript",
 ] as const;
 
+/** URLs and titles: plain ones, and ones with Markdown's delimiters in them. */
+const urlArb = fc.oneof(
+  fc.constantFrom(
+    "https://example.org",
+    "/about",
+    "a b",
+    "x)y",
+    "../img/a (1).png",
+    "<x>",
+    "./a_b*c.png",
+    "#top",
+  ),
+  fc.stringMatching(/^[a-z./ ()<>_*#?&=-]{1,10}$/),
+);
+const titleArb = fc.option(
+  fc.oneof(fc.constantFrom('say "hi"', "it's (here)"), textArb),
+  { nil: null },
+);
+
 const markArb: fc.Arbitrary<PMMark> = fc.oneof(
   fc.constantFrom(...SIMPLE_MARKS).map((type) => ({ type })),
   fc
-    .constantFrom("https://example.org", "/about", "a b", "x)y")
-    .map((href) => ({ type: "link", attrs: { href, title: null } })),
+    .record({ href: urlArb, title: titleArb })
+    .map((attrs) => ({ type: "link", attrs })),
   fc
     .constantFrom("lead", "text-red")
     .map((cls) => ({ type: "textClass", attrs: { class: cls } })),
@@ -63,51 +84,138 @@ const marksArb: fc.Arbitrary<PMMark[]> = fc.oneof(
   },
 );
 
-const inlineArb: fc.Arbitrary<PMNode> = fc.oneof(
-  {
-    weight: 6,
-    arbitrary: fc
-      .record({ text: textArb, marks: marksArb })
-      .map(({ text, marks }): PMNode => ({
-        type: "text",
-        text,
-        ...(marks.length ? { marks } : {}),
-      })),
-  },
-  { weight: 1, arbitrary: fc.constant<PMNode>({ type: "hardBreak" }) },
+const textNodeArb = fc
+  .record({ text: textArb, marks: marksArb })
+  .map(({ text, marks }): PMNode => ({
+    type: "text",
+    text,
+    ...(marks.length ? { marks } : {}),
+  }));
+
+const imageArb = fc
+  .record({
+    src: urlArb,
+    alt: fc.option(textArb, { nil: null }),
+    title: titleArb,
+    // A linked image, say. Code marks only text.
+    marks: marksArb.filter((ms) => !ms.some((m) => m.type === "code")),
+  })
+  .map(({ marks, ...attrs }): PMNode => ({
+    type: "image",
+    attrs,
+    ...(marks.length ? { marks } : {}),
+  }));
+
+/** Strings that mean something to JSX, MDX, HTML or JavaScript. */
+const propStringArb = fc.constantFrom(
+  "a &amp; b",
+  "&#38;",
+  "line\nbreak",
+  "{x}",
+  "</Abbr>",
+  "`tick`",
+  'it\'s "so"',
+  "\u2028",
+  "a\\b",
+  "${x}",
+  "<!-- c -->",
+);
+
+/** Component props: anything JSON can hold, keyed by attribute-like names. */
+const propsArb = fc.dictionary(
+  fc.constantFrom("title", "count", "data-id", "items", "open"),
+  fc.oneof(
+    fc.jsonValue({ maxDepth: 2 }),
+    fc.jsonValue({ maxDepth: 1, stringUnit: "grapheme" }),
+    propStringArb,
+    fc.array(propStringArb, { maxLength: 2 }),
+  ),
+  { maxKeys: 3 },
 );
 
 /** Adjacent text with the same marks is one node, as ProseMirror keeps it. */
-const inlinesArb = fc
-  .array(inlineArb, { minLength: 1, maxLength: 6 })
-  .map((nodes) =>
-    nodes.reduce<PMNode[]>((out, node) => {
-      const prev = out.at(-1);
-      if (
-        prev?.type === "text" &&
-        node.type === "text" &&
-        JSON.stringify(prev.marks) === JSON.stringify(node.marks)
-      )
-        out[out.length - 1] = { ...prev, text: prev.text! + node.text! };
-      else out.push(node);
-      return out;
-    }, []),
-  );
+function mergeText(nodes: PMNode[]): PMNode[] {
+  return nodes.reduce<PMNode[]>((out, node) => {
+    const prev = out.at(-1);
+    if (
+      prev?.type === "text" &&
+      node.type === "text" &&
+      JSON.stringify(prev.marks) === JSON.stringify(node.marks)
+    )
+      out[out.length - 1] = { ...prev, text: prev.text! + node.text! };
+    else out.push(node);
+    return out;
+  }, []);
+}
 
-const paragraphArb = inlinesArb
-  // KNOWN: MDX drops the content of an element that holds only whitespace,
-  // so a paragraph of nothing but a styled space reads back as an empty
-  // component.
-  .filter((content) => content.some((n) => /\S/.test(n.text ?? "")))
-  .map((content): PMNode => ({ type: "paragraph", content }));
-
-const headingArb = fc
-  .record({ level: fc.integer({ min: 1, max: 4 }), content: inlinesArb })
-  .map(({ level, content }): PMNode => ({
-    type: "heading",
-    attrs: { level },
-    content,
+/** A component in running text (`<Abbr title="…">EHV</Abbr>`), MDX only. */
+const inlineComponentArb = fc
+  .record({
+    name: fc.constantFrom("Abbr", "Badge"),
+    props: propsArb,
+    content: fc.option(
+      fc
+        .array(textNodeArb, { minLength: 1, maxLength: 3 })
+        .map(mergeText)
+        // KNOWN: as for a paragraph below, an element of only whitespace
+        // reads back empty.
+        .filter((content) => content.some((n) => /\S/.test(n.text ?? ""))),
+      { nil: undefined },
+    ),
+  })
+  .map(({ name, props, content }): PMNode => ({
+    type: "mdxInlineComponent",
+    attrs: { name, props, spreads: [], hasChildren: Boolean(content) },
+    content: content ?? [],
   }));
+
+const inlinesArb = (format: Format) =>
+  fc
+    .array(
+      fc.oneof(
+        { weight: 6, arbitrary: textNodeArb },
+        {
+          weight: 1,
+          arbitrary: fc.constant<PMNode>({ type: "hardBreak" }),
+        },
+        { weight: 1, arbitrary: imageArb },
+        {
+          weight: format === "mdx" ? 1 : 0,
+          arbitrary: inlineComponentArb,
+        },
+      ),
+      { minLength: 1, maxLength: 6 },
+    )
+    .map(mergeText);
+
+const paragraphArb = (format: Format) =>
+  inlinesArb(format)
+    // KNOWN: MDX drops the content of an element that holds only whitespace,
+    // so a paragraph of nothing but a styled space reads back as an empty
+    // component.
+    .filter((content) =>
+      content.some(
+        (n) => n.type !== "hardBreak" && !/^\s*$/.test(n.text ?? "x"),
+      ),
+    )
+    // By design, MDX reads a paragraph of nothing but components (and
+    // breaks, written as `<br />`) as those on their own, blocks.
+    .filter((content) =>
+      content.some((n) => n.type === "image" || /\S/.test(n.text ?? "")),
+    )
+    .map((content): PMNode => ({ type: "paragraph", content }));
+
+const headingArb = (format: Format) =>
+  fc
+    .record({
+      level: fc.integer({ min: 1, max: 4 }),
+      content: inlinesArb(format),
+    })
+    .map(({ level, content }): PMNode => ({
+      type: "heading",
+      attrs: { level },
+      content,
+    }));
 
 const codeBlockArb = fc
   .record({
@@ -122,20 +230,14 @@ const codeBlockArb = fc
     content: [{ type: "text", text }],
   }));
 
-/** Component props: anything JSON can hold, keyed by attribute-like names. */
-const propsArb = fc.dictionary(
-  fc.constantFrom("title", "count", "data-id", "items", "open"),
-  fc.jsonValue({ maxDepth: 2 }),
-  { maxKeys: 3 },
-);
-
 const componentArb = fc
   .record({
     name: fc.constantFrom("Callout", "Figure"),
     props: propsArb,
-    content: fc.option(fc.array(paragraphArb, { minLength: 1, maxLength: 2 }), {
-      nil: undefined,
-    }),
+    content: fc.option(
+      fc.array(paragraphArb("mdx"), { minLength: 1, maxLength: 2 }),
+      { nil: undefined },
+    ),
   })
   .map(({ name, props, content }): PMNode => ({
     type: "mdxComponent",
@@ -143,8 +245,14 @@ const componentArb = fc
     content: content ?? [],
   }));
 
-const cellArb = (type: string) =>
-  inlinesArb
+function escapedPipeInCode(n: PMNode): boolean {
+  if (n.marks?.some((m) => m.type === "code") && /\\\|/.test(n.text ?? ""))
+    return true;
+  return (n.content ?? []).some(escapedPipeInCode);
+}
+
+const cellArb = (format: Format, type: string) =>
+  inlinesArb(format)
     // A table trims the whitespace around a cell's content.
     .filter((content) => {
       const text = content.map((n) => n.text ?? "").join("");
@@ -152,58 +260,52 @@ const cellArb = (type: string) =>
     })
     // KNOWN: mdast-util-gfm-table writes `\|` in inline code in a cell as
     // `\\|`, and micromark ends the cell at that pipe.
-    .filter(
-      (content) =>
-        !content.some(
-          (n) =>
-            n.marks?.some((m) => m.type === "code") &&
-            /\\\|/.test(n.text ?? ""),
-        ),
-    )
+    .filter((content) => !content.some(escapedPipeInCode))
     .map((content): PMNode => ({
       type,
       attrs: { align: null },
       content: [{ type: "paragraph", content }],
     }));
 
-const tableArb = fc
-  .record({
-    columns: fc.integer({ min: 1, max: 3 }),
-    rows: fc.integer({ min: 0, max: 2 }),
-  })
-  .chain(({ columns, rows }) =>
-    fc.tuple(
-      fc.array(cellArb("tableHeader"), {
-        minLength: columns,
-        maxLength: columns,
-      }),
-      fc.array(
-        fc.array(cellArb("tableCell"), {
+const tableArb = (format: Format) =>
+  fc
+    .record({
+      columns: fc.integer({ min: 1, max: 3 }),
+      rows: fc.integer({ min: 0, max: 2 }),
+    })
+    .chain(({ columns, rows }) =>
+      fc.tuple(
+        fc.array(cellArb(format, "tableHeader"), {
           minLength: columns,
           maxLength: columns,
         }),
-        { minLength: rows, maxLength: rows },
+        fc.array(
+          fc.array(cellArb(format, "tableCell"), {
+            minLength: columns,
+            maxLength: columns,
+          }),
+          { minLength: rows, maxLength: rows },
+        ),
       ),
-    ),
-  )
-  .map(([header, body]): PMNode => ({
-    type: "table",
-    content: [header, ...body].map((content) => ({
-      type: "tableRow",
-      content,
-    })),
-  }));
+    )
+    .map(([header, body]): PMNode => ({
+      type: "table",
+      content: [header, ...body].map((content) => ({
+        type: "tableRow",
+        content,
+      })),
+    }));
 
 /** Blocks at any depth; an MDX document also holds components. */
 const blockArb = (format: Format) =>
   fc.letrec<{ block: PMNode }>((tie) => ({
     block: fc.oneof(
       { depthSize: "small", withCrossShrink: true },
-      { weight: 6, arbitrary: paragraphArb },
-      { weight: 2, arbitrary: headingArb },
+      { weight: 6, arbitrary: paragraphArb(format) },
+      { weight: 2, arbitrary: headingArb(format) },
       { weight: 1, arbitrary: codeBlockArb },
       { weight: 1, arbitrary: fc.constant({ type: "horizontalRule" }) },
-      { weight: 1, arbitrary: tableArb },
+      { weight: 1, arbitrary: tableArb(format) },
       { weight: format === "mdx" ? 1 : 0, arbitrary: componentArb },
       {
         weight: 1,
@@ -273,15 +375,7 @@ function essence(node: PMNode, format: Format): unknown {
   if (node.type === "codeBlock")
     return ["code", (node.content ?? []).map((t) => t.text).join("")];
   if (node.type === "paragraph" || node.type === "heading") {
-    const chars: string[] = [];
-    for (const n of node.content ?? []) {
-      // A Markdown file writes a break that cannot be a backslash as raw
-      // `<br>`, which reads back as raw HTML outside headings and cells.
-      if (n.type === "hardBreak" || isHtmlBreak(n)) chars.push("⏎");
-      else
-        for (const c of n.text ?? "") chars.push(`${c} ${marksOf(n, format)}`);
-    }
-    return [node.type, node.attrs?.level ?? null, chars];
+    return [node.type, node.attrs?.level ?? null, inlineEssence(node, format)];
   }
   if (node.type === "mdxComponent")
     return [
@@ -295,6 +389,31 @@ function essence(node: PMNode, format: Format): unknown {
     .filter((n) => !isEmptyParagraph(n))
     .map((n) => essence(n, format));
   return [node.type, content];
+}
+
+/** Each character of inline content with its marks, and each other inline node. */
+function inlineEssence(node: PMNode, format: Format): string[] {
+  const chars: string[] = [];
+  for (const n of node.content ?? []) {
+    if (n.type === "mdxInlineComponent") {
+      chars.push(
+        `<${n.attrs?.name} ${JSON.stringify(n.attrs?.props)}>`,
+        ...inlineEssence(n, format),
+        "</>",
+      );
+      continue;
+    }
+    // A Markdown file writes a break that cannot be a backslash as raw
+    // `<br>`, which reads back as raw HTML outside headings and cells.
+    if (n.type === "hardBreak" || isHtmlBreak(n)) chars.push("⏎");
+    else if (n.type === "image")
+      // No alt text is written, and read back, as an empty one.
+      chars.push(
+        `img ${JSON.stringify({ ...n.attrs, alt: n.attrs?.alt ?? "" })} ${marksOf(n, format)}`,
+      );
+    else for (const c of n.text ?? "") chars.push(`${c} ${marksOf(n, format)}`);
+  }
+  return chars;
 }
 
 /**
@@ -388,5 +507,70 @@ describe.each<Format>(["mdx", "md"])("%s save and reload", (format) => {
         );
       }),
     );
+  });
+});
+
+/**
+ * What formatting may change: runs of whitespace, which Prettier collapses
+ * and trims, and code, which it formats.
+ */
+function formattable(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  if (value[0] === "code") return ["code"];
+  if (value.every((v) => typeof v === "string")) {
+    const tokens = (value as string[]).map((t) => t.replace(/^\s(?= )/, " "));
+    const out = tokens.filter(
+      (t, i) => !(t.startsWith("  ") && tokens[i - 1] === t),
+    );
+    while (out[0]?.startsWith("  ")) out.shift();
+    while (out.at(-1)?.startsWith("  ")) out.pop();
+    return out;
+  }
+  return value.map(formattable);
+}
+
+describe.each<Format>(["mdx", "md"])("%s save through Prettier", (format) => {
+  const filepath = `entry.${format}`;
+  // Prettier takes a few times as long as the rest of a case.
+  const numRuns = Math.ceil(runs / 4);
+  /** The file as the control panel saves it, with no frontmatter fields. */
+  const saveFormatted = async (doc: PMNode) => {
+    const text = serializeEntry(format, { data: {}, body: save(doc, format) });
+    const formatted = await prettier.format(text, { filepath });
+    return keepDocument(text, formatted, format);
+  };
+  const loadFile = (text: string) =>
+    load(parseEntry(format, text).body, format);
+
+  it("keeps the document", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await fc.assert(
+      fc.asyncProperty(docArbs[format], async (doc) => {
+        fc.pre(!knownHazard(save(doc, format), format));
+        const saved = await saveFormatted(doc);
+        expect(formattable(essence(loadFile(saved), format))).toEqual(
+          formattable(essence(doc, format)),
+        );
+      }),
+      { numRuns },
+    );
+    warn.mockRestore();
+  });
+
+  it("saves the formatted file back unchanged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await fc.assert(
+      fc.asyncProperty(docArbs[format], async (doc) => {
+        fc.pre(!knownHazard(save(doc, format), format));
+        const saved = await saveFormatted(doc);
+        // KNOWN: Prettier sizes a table column by a cell's text before it
+        // collapses a run of whitespace in it, so formatting its own output
+        // can change it again.
+        fc.pre((await prettier.format(saved, { filepath })) === saved);
+        expect(await saveFormatted(loadFile(saved))).toBe(saved);
+      }),
+      { numRuns },
+    );
+    warn.mockRestore();
   });
 });
