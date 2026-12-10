@@ -319,8 +319,8 @@ describe("sort order", () => {
           Math.sign(compareSortValues(x, y, dir));
         expect(cmp(a, a)).toBe(0);
         expect(cmp(a, b)).toBe(-cmp(b, a) || 0);
-        if (cmp(a, b) <= 0 && cmp(b, c) <= 0)
-          expect(cmp(a, c)).toBeLessThanOrEqual(0);
+        // Transitive: a ≤ b ≤ c means a ≤ c.
+        expect(cmp(a, b) <= 0 && cmp(b, c) <= 0 && cmp(a, c) > 0).toBe(false);
       }),
     );
   });

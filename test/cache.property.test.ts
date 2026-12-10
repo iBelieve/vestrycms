@@ -62,12 +62,15 @@ class Get implements fc.AsyncCommand<Model, MemoryCache> {
     const got = await cache.get(this.key);
     const entry = m.entries.find((e) => e.key === this.key);
     m.entries = m.entries.filter((e) => e !== entry);
-    if (entry && isLive(entry)) {
-      expect(got).toEqual(entry.value);
-      m.entries.push(entry);
-    } else expect(got).toBeUndefined();
+    const hit = entry && isLive(entry);
+    expectGot(got, hit ? entry.value : undefined);
+    if (hit) m.entries.push(entry);
   }
   toString = () => `get(${this.key})`;
+}
+
+function expectGot(got: unknown, value: unknown) {
+  expect(got).toEqual(value);
 }
 
 const isLive = (e: ModelEntry) => e.expires === null || e.expires >= Date.now();

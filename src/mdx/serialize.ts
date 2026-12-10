@@ -565,38 +565,44 @@ function propsToAttributes(
   const spreads = (node.attrs?.spreads ?? []) as string[];
   const attrs: (MdxJsxAttribute | MdxJsxExpressionAttribute)[] = [];
   for (const [name, value] of Object.entries(props)) {
-    if (value === undefined) continue;
-    if (value === true) {
-      attrs.push({ type: "mdxJsxAttribute", name, value: null });
-    } else if (isPlainString(value) && !(used.inCell && value.includes("|"))) {
-      attrs.push({ type: "mdxJsxAttribute", name, value });
-    } else {
-      // Block components print each attribute on its own line, indented
-      // two spaces, so the value is laid out for that column. The library
-      // indents the expression's later lines by those two spaces itself
-      // (MDX takes them off again when it reads the file). In running
-      // text, the value stays on one line (see `valueToInlineSource`).
-      let source = inline
-        ? valueToInlineSource(value)
-        : valueToSource(value, "", 2);
-      // A table ends a cell at any `|` that isn't escaped, even in an
-      // attribute. In a literal, a pipe is in a string, where `\|` is a
-      // pipe too. (A raw expression is kept as the file had it.)
-      if (used.inCell && !isRawExpression(value))
-        source = source.replaceAll("|", "\\|");
-      scan(source, used);
-      attrs.push({
-        type: "mdxJsxAttribute",
-        name,
-        value: { type: "mdxJsxAttributeValueExpression", value: source },
-      });
-    }
+    if (value !== undefined) attrs.push(attribute(name, value, used, inline));
   }
   for (const s of spreads) {
     scan(s, used);
     attrs.push({ type: "mdxJsxExpressionAttribute", value: s });
   }
   return attrs;
+}
+
+/** A prop as a JSX attribute: bare when true, a string, or an expression. */
+function attribute(
+  name: string,
+  value: unknown,
+  used: Uses,
+  inline: boolean,
+): MdxJsxAttribute {
+  if (value === true) return { type: "mdxJsxAttribute", name, value: null };
+  if (isPlainString(value) && !(used.inCell && value.includes("|")))
+    return { type: "mdxJsxAttribute", name, value };
+  // Block components print each attribute on its own line, indented two
+  // spaces, so the value is laid out for that column. The library indents
+  // the expression's later lines by those two spaces itself (MDX takes them
+  // off again when it reads the file). In running text, the value stays on
+  // one line (see `valueToInlineSource`).
+  let source = inline
+    ? valueToInlineSource(value)
+    : valueToSource(value, "", 2);
+  // A table ends a cell at any `|` that isn't escaped, even in an
+  // attribute. In a literal, a pipe is in a string, where `\|` is a pipe
+  // too. (A raw expression is kept as the file had it.)
+  if (used.inCell && !isRawExpression(value))
+    source = source.replaceAll("|", "\\|");
+  scan(source, used);
+  return {
+    type: "mdxJsxAttribute",
+    name,
+    value: { type: "mdxJsxAttributeValueExpression", value: source },
+  };
 }
 
 function jsxElement(

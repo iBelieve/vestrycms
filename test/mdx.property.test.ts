@@ -518,7 +518,7 @@ function formattable(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   if (value[0] === "code") return ["code"];
   if (value.every((v) => typeof v === "string")) {
-    const tokens = (value as string[]).map((t) => t.replace(/^\s(?= )/, " "));
+    const tokens = value.map((t) => t.replace(/^\s(?= )/, " "));
     const out = tokens.filter(
       (t, i) => !(t.startsWith("  ") && tokens[i - 1] === t),
     );

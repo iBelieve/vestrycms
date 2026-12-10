@@ -66,9 +66,9 @@ describe("ignore matcher", () => {
           const source = patterns.join("\n") + "\n";
           const ignored = ignoreMatcher(source);
           const byGit = gitIgnored(source, paths);
-          expect(
-            paths.filter((p) => ignored(p)),
-          ).toEqual(paths.filter((p) => byGit.has(p)));
+          expect(paths.filter((p) => ignored(p))).toEqual(
+            paths.filter((p) => byGit.has(p)),
+          );
         },
       ),
     );

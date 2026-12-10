@@ -252,20 +252,23 @@ const commands = [
   fc.tuple(personId, personId).map(([id, to]) => new RenamePerson(id, to)),
 ];
 
-/** The repository, read back through the service, matches the model. */
-async function expectModel(service: ContentService, m: Model) {
-  const listed = await service.listEntries("posts");
-  expect(listed.map((e) => e.slug).sort()).toEqual([...m.posts.keys()].sort());
-  for (const [slug, post] of m.posts) {
+/** The repository's entries, read back through the service. */
+async function readBack(service: ContentService) {
+  const posts: Record<string, unknown> = {};
+  for (const { slug } of await service.listEntries("posts")) {
     const entry = (await service.getEntry("posts", slug))!;
-    expect({ slug, data: entry.data, body: entry.body }).toEqual({
-      slug,
-      data: expected(post),
-      body: post.body,
-    });
+    posts[slug] = { data: entry.data, body: entry.body };
   }
   const people = await service.listEntries("people");
-  expect(people.map((p) => [p.slug, p.data.name])).toEqual([...m.people]);
+  return { posts, people: people.map((p) => [p.slug, p.data.name]) };
+}
+
+/** The entries the model holds, as `readBack` gives them. */
+function modelled(m: Model) {
+  const posts: Record<string, unknown> = {};
+  for (const [slug, post] of m.posts)
+    posts[slug] = { data: expected(post), body: post.body };
+  return { posts, people: [...m.people] };
 }
 
 describe("saving entries", () => {
@@ -280,7 +283,7 @@ describe("saving entries", () => {
           });
           const model: Model = { posts: new Map(), people: new Map() };
           await fc.asyncModelRun(() => ({ model, real: { service } }), cmds);
-          await expectModel(service, model);
+          expect(await readBack(service)).toEqual(modelled(model));
         },
       ),
     );
