@@ -5,7 +5,7 @@
  */
 import fc from "fast-check";
 import * as prettier from "prettier";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseEntry, serializeEntry } from "../src/core/entries.js";
 import { keepDocument, parseMdx, serializeMdx } from "../src/mdx/index.js";
 import type { PMMark, PMNode } from "../src/mdx/types.js";
@@ -541,9 +541,16 @@ describe.each<Format>(["mdx", "md"])("%s save through Prettier", (format) => {
   };
   const loadFile = (text: string) =>
     load(parseEntry(format, text).body, format);
+  // keepDocument warns when it keeps a body as written. Restored after each
+  // test, a failing one too.
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   it("keeps the document", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await fc.assert(
       fc.asyncProperty(docArbs[format], async (doc) => {
         fc.pre(!knownHazard(save(doc, format), format));
@@ -554,11 +561,9 @@ describe.each<Format>(["mdx", "md"])("%s save through Prettier", (format) => {
       }),
       { numRuns },
     );
-    warn.mockRestore();
   });
 
   it("saves the formatted file back unchanged", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await fc.assert(
       fc.asyncProperty(docArbs[format], async (doc) => {
         fc.pre(!knownHazard(save(doc, format), format));
@@ -571,6 +576,5 @@ describe.each<Format>(["mdx", "md"])("%s save through Prettier", (format) => {
       }),
       { numRuns },
     );
-    warn.mockRestore();
   });
 });

@@ -170,6 +170,10 @@ describe("public URLs", () => {
     expect(
       repoPathToAsset(field, "src/assets/images/c.png", "src/content/x.md"),
     ).toBe("c.png");
+    // In a folder of the directory, as the site joins it to the directory.
+    expect(
+      repoPathToAsset(field, "src/assets/images/sub/d.png", "src/content/x.md"),
+    ).toBe("sub/d.png");
   });
 
   it("writes a file outside public/ as a relative path, not a URL", () => {
@@ -250,9 +254,20 @@ describe("frontmatter", () => {
 
   /** A body, perhaps with rules (`---`) where frontmatter would close. */
   const bodyArb = fc
-    .array(fc.constantFrom("Body text", "---", "***", "", "  ---", "a---"), {
-      maxLength: 5,
-    })
+    .array(
+      fc.constantFrom(
+        "Body text",
+        "---",
+        "***",
+        "",
+        "  ---",
+        "a---",
+        "----",
+        "--- # doc",
+        "+++",
+      ),
+      { maxLength: 5 },
+    )
     .map((lines) => lines.join("\n").trim())
     .map((body) => (body ? `${body}\n` : ""));
 
@@ -275,6 +290,22 @@ describe("frontmatter", () => {
       );
     },
   );
+
+  it("gives a body Astro would read as frontmatter an empty one", () => {
+    // Astro ends frontmatter at any line that starts with `---` or `+++`.
+    for (const body of [
+      "---\n\n```yaml\n--- # doc\n```\n",
+      "---\n\nA\n\n----\n",
+      "---\n\n+++\n",
+    ]) {
+      const text = serializeEntry("md", { data: {}, body });
+      expect(text).toBe(`---\n---\n\n${body}`);
+      expect(parseEntry("md", text)).toEqual({ data: {}, body });
+    }
+    expect(serializeEntry("md", { data: {}, body: "---\n\nA\n" })).toBe(
+      "---\n\nA\n",
+    );
+  });
 });
 
 describe("uploaded file names", () => {

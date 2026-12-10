@@ -128,6 +128,21 @@ export function valueToInlineSource(value: unknown): string {
   return valueToSource(value);
 }
 
+/**
+ * A raw expression over several lines that is only JSON, as the value it
+ * holds, so that it can be written on one line: the panel's code input
+ * shows a prop it has no field for as indented JSON, and saves it so once
+ * edited. Any other value is returned as it is.
+ */
+export function jsonValueOf(value: unknown): unknown {
+  if (!isRawExpression(value) || !value.$raw.includes("\n")) return value;
+  try {
+    return JSON.parse(value.$raw) as unknown;
+  } catch {
+    return value;
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return (
     typeof value === "object" &&

@@ -19,6 +19,7 @@ import {
 } from "mdast-util-to-markdown";
 import {
   isPlainString,
+  jsonValueOf,
   valueToInlineSource,
   valueToSource,
 } from "./expressions.js";
@@ -577,12 +578,17 @@ function propsToAttributes(
 /** A prop as a JSX attribute: bare when true, a string, or an expression. */
 function attribute(
   name: string,
-  value: unknown,
+  prop: unknown,
   used: Uses,
   inline: boolean,
 ): MdxJsxAttribute {
+  // In running text a line break can end the paragraph (or the heading or
+  // table row), so code over several lines that is only JSON is written as
+  // the value it holds.
+  const value = inline ? jsonValueOf(prop) : prop;
   if (value === true) return { type: "mdxJsxAttribute", name, value: null };
-  if (isPlainString(value) && !(used.inCell && value.includes("|")))
+  // A table row ends at a carriage return, and a cell at a `|`.
+  if (isPlainString(value) && !(used.inCell && /[|\r]/.test(value)))
     return { type: "mdxJsxAttribute", name, value };
   // Block components print each attribute on its own line, indented two
   // spaces, so the value is laid out for that column. The library indents

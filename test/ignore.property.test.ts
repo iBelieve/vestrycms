@@ -4,7 +4,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import fc from "fast-check";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -23,9 +23,19 @@ afterAll(() => rmSync(repo, { recursive: true, force: true }));
 function gitIgnored(patterns: string, paths: string[]): Set<string> {
   writeFileSync(path.join(repo, ".gitignore"), patterns);
   try {
+    // Only these patterns: not the user's own ignore file (core.excludesFile,
+    // by default ~/.config/git/ignore).
     const out = execFileSync(
       "git",
-      ["-C", repo, "check-ignore", "--no-index", "--stdin"],
+      [
+        "-C",
+        repo,
+        "-c",
+        `core.excludesFile=${devNull}`,
+        "check-ignore",
+        "--no-index",
+        "--stdin",
+      ],
       { input: paths.join("\n") + "\n", encoding: "utf8" },
     );
     return new Set(out.split("\n").filter(Boolean));

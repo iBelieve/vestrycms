@@ -154,8 +154,9 @@ export interface ColorField extends FieldBase<"color"> {
  *
  * - "relative": path relative to the entry file (`../../assets/covers/x.jpg`).
  *   This is what Astro's `image()` schema helper expects.
- * - "filename": the bare file name (`x.jpg`). Useful when the site resolves
- *   assets itself with `import.meta.glob`.
+ * - "filename": the bare file name (`x.jpg`), or for a file in a folder of
+ *   the directory its path from there (`2024/x.jpg`). Useful when the site
+ *   resolves assets itself with `import.meta.glob`.
  * - "public": the URL path under `public/` (`/bulletins/x.pdf`).
  * - "repo": the repository-relative path (`src/assets/covers/x.jpg`).
  */

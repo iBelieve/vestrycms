@@ -119,7 +119,9 @@ class CreatePost implements Command {
     });
     if (m.posts.has(this.slug)) return expectRefused(save, "exists");
     await save;
-    m.posts.set(this.slug, this.post);
+    // A copy: renames update the model's posts in place, and fast-check
+    // runs this command again, as it was, while it shrinks a failure.
+    m.posts.set(this.slug, { ...this.post });
   }
   toString = () => `createPost(${this.slug}, ${JSON.stringify(this.post)})`;
 }

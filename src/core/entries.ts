@@ -17,6 +17,15 @@ export interface ParsedEntry {
  */
 const FRONTMATTER_RE = /^(?:﻿)?---\r?\n(?:([\s\S]*?)\r?\n)??---(?:\r?\n|$)/;
 
+/**
+ * What Astro (`@astrojs/markdown-remark`) reads as frontmatter: `---` or
+ * `+++`, perhaps after blank lines, up to the next line that starts with
+ * either, whatever follows (`----`, `--- # doc`). It reads all that
+ * `FRONTMATTER_RE` does, and more.
+ */
+const SITE_FRONTMATTER_RE =
+  /^(?:﻿?|\s*\n)(?:---|\+\+\+)[\s\S]*?\n(?:---|\+\+\+)/;
+
 /** Split a Markdown/MDX file into YAML frontmatter and body. */
 export function splitFrontmatter(text: string): {
   data: Record<string, unknown>;
@@ -108,7 +117,7 @@ export function serializeEntry(
       const body = entry.body.replace(/\s+$/, "");
       // A body that opens with a rule (`---`) would read as frontmatter up
       // to the next one, so it gets an empty frontmatter before it.
-      if (!fm && FRONTMATTER_RE.test(body)) return `---\n---\n\n${body}\n`;
+      if (!fm && SITE_FRONTMATTER_RE.test(body)) return `---\n---\n\n${body}\n`;
       if (!fm) return body ? `${body}\n` : "";
       return body ? `---\n${fm}\n---\n\n${body}\n` : `---\n${fm}\n---\n`;
     }

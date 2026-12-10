@@ -202,6 +202,46 @@ describe("expressions", () => {
       '<Box label="Hello" />\n',
     );
   });
+
+  it("writes JSON edited as code on one line in running text", () => {
+    // The panel's code input shows a prop it has no field for as indented
+    // JSON, and keeps what is typed there as source.
+    const items = { $raw: '[\n  {\n    "a": "x|y"\n  }\n]' };
+    const abbr = (props: Record<string, unknown>): PMNode => ({
+      type: "mdxInlineComponent",
+      attrs: { name: "Abbr", props, spreads: [], hasChildren: true },
+      content: [text("EHV")],
+    });
+    const out = serializeMdx(doc(paragraph(text("See "), abbr({ items }))));
+    expect(out).toBe('See <Abbr items={[{ a: "x|y" }]}>EHV</Abbr>\n');
+    expect(inline(out)?.[1].attrs?.props).toEqual({ items: [{ a: "x|y" }] });
+    // In a table cell, where a carriage return would end the row.
+    const cell = (type: string, content: PMNode[]): PMNode => ({
+      type,
+      attrs: { align: null },
+      content: [paragraph(...content)],
+    });
+    const table = serializeMdx(
+      doc({
+        type: "table",
+        content: [
+          { type: "tableRow", content: [cell("tableHeader", [text("H")])] },
+          {
+            type: "tableRow",
+            content: [cell("tableCell", [abbr({ items, title: "a\rb" })])],
+          },
+        ],
+      }),
+    );
+    expect(table).toContain(
+      '<Abbr items={[{ a: "x\\|y" }]} title={"a\\rb"}>EHV</Abbr>',
+    );
+    const read = parseMdx(table).doc.content?.[0].content?.[1].content?.[0];
+    expect(read?.content?.[0].content?.[0].attrs?.props).toEqual({
+      items: [{ a: "x|y" }],
+      title: "a\rb",
+    });
+  });
 });
 
 describe("fragments", () => {

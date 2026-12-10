@@ -26,7 +26,7 @@ const valueArb = fc.oneof(
   fc.integer(),
 );
 
-class Set implements fc.AsyncCommand<Model, MemoryCache> {
+class SetEntry implements fc.AsyncCommand<Model, MemoryCache> {
   constructor(
     readonly key: string,
     readonly value: unknown,
@@ -101,7 +101,7 @@ const commands = [
       valueArb,
       fc.option(fc.integer({ min: 1, max: 3 }), { nil: undefined }),
     )
-    .map(([k, v, ttl]) => new Set(k, v, ttl)),
+    .map(([k, v, ttl]) => new SetEntry(k, v, ttl)),
   keyArb.map((k) => new Get(k)),
   keyArb.map((k) => new Delete(k)),
   fc

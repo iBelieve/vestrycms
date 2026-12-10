@@ -212,10 +212,13 @@ function storedForm(field: AssetLike, n: string, filePath: string): string {
     : `/${n}`;
   switch (defaultStorage(field)) {
     case "filename": {
-      // A file name names a file in the field's directory; any other file
-      // (a URL read from the file, say) keeps a form that still names it.
+      // A file name names a file in the field's directory (and, after its
+      // folder, one in a folder of it, as the site would join them); any
+      // other file (a URL read from the file, say) keeps a form that still
+      // names it.
       const dir = normalizePath(field.directory);
-      if (!dir || n.startsWith(`${dir}/`)) return basename(n);
+      if (!dir) return basename(n);
+      if (n.startsWith(`${dir}/`)) return n.slice(dir.length + 1);
       return n.startsWith("public/") ? url : n;
     }
     case "public":
