@@ -320,6 +320,57 @@ describe("the rich text editor", () => {
     await user.click(screen.getByTitle("Visual editor"));
   });
 
+  it("switches to the source with what a component's Markdown prop holds", async () => {
+    const { root } = await openPanel(
+      defineConfig({
+        name: "Test Site",
+        repo: { owner: "o", name: "r", branch: "main" },
+        components: { Callout: { props: { text: fields.markdown() } } },
+        collections: {
+          docs: collection({
+            label: "Docs",
+            path: "src/content/docs/*.mdx",
+            schema: { title: fields.text() },
+            body: { components: ["Callout"] },
+          }),
+        },
+      }),
+      {
+        url: "/collections/docs/one",
+        files: {
+          "src/content/docs/one.mdx":
+            '---\ntitle: One\n---\n\n<Callout text="Hi" />\n',
+        },
+      },
+    );
+    const block = (
+      await screen.findByText("Callout", { selector: ".v-block__name" })
+    ).closest(".v-block") as HTMLElement;
+    // Its settings start open.
+    await within(block).findByText("Hi");
+    const { editor } = block.querySelector(".ProseMirror") as HTMLElement & {
+      editor: Editor;
+    };
+    act(() => {
+      editor.commands.insertContentAt(
+        editor.state.doc.content.size - 1,
+        " there",
+      );
+    });
+    // Before the prop's editor has reported it, the body's own toolbar
+    // coming first.
+    fireEvent.click(screen.getAllByTitle("Edit MDX source")[0]);
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(screen.getByLabelText<HTMLTextAreaElement>("Code").value).toContain(
+      "Hi there",
+    );
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await screen.findByText("Saved to disk");
+    expect(
+      await readFile(path.join(root, "src/content/docs/one.mdx"), "utf8"),
+    ).toContain("Hi there");
+  });
+
   it("takes in a new value from outside", async () => {
     const ed = open("Before\n");
     await screen.findByText("Before");

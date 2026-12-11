@@ -861,15 +861,21 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
       ],
       [...ids.slice(0, i + 1), newRowId(), ...ids.slice(i + 1)],
     );
-  // Applied to the list as it stands, like the form's own updates.
-  const setItem = (i: number, v: unknown) =>
+  // Applied to the list as it stands, like the form's own updates, and to
+  // the row by its id: a rich text field reports an edit after a pause, or
+  // as it goes, so by then its row may have moved, or been removed, when
+  // the edit goes with it rather than to the row now in its place.
+  const setItem = (id: string, v: unknown) => {
+    const i = idsRef.current.indexOf(id);
+    if (i === -1) return;
     onChange((current: unknown) =>
       (Array.isArray(current) ? current : []).map((x, j) =>
         j !== i ? x : changedValue(v, x),
       ),
     );
-  const updateItem = (i: number, change: (values: Values) => Values) =>
-    setItem(i, (x: unknown) => change(isValues(x) ? x : {}));
+  };
+  const updateItem = (id: string, change: (values: Values) => Values) =>
+    setItem(id, (x: unknown) => change(isValues(x) ? x : {}));
 
   const moveButtons = (i: number) => (
     <>
@@ -965,7 +971,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
           path={`${props.path}.${i}`}
           field={field.of}
           value={items[i]}
-          onChange={(v) => setItem(i, v)}
+          onChange={(v) => setItem(ids[i], v)}
           errors={props.errors}
           ctx={ctx}
           id={handle ? `${props.path}.${i}` : `${props.path}.${i}.overlay`}
@@ -1032,7 +1038,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
                             <FieldSet
                               schema={(field.of as { fields: Schema }).fields}
                               values={(item ?? {}) as Record<string, unknown>}
-                              onChange={(update) => updateItem(i, update)}
+                              onChange={(update) => updateItem(ids[i], update)}
                               errors={props.errors}
                               ctx={ctx}
                               pathPrefix={`${props.path}.${i}`}

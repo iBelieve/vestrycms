@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { Editor } from "@tiptap/react";
 import { describe, expect, it, vi } from "vitest";
 import { openPanel } from "./harness.js";
 import {
@@ -1067,6 +1068,163 @@ describe("a list entry with an id a URL would change", () => {
     );
     expect(await screen.findAllByDisplayValue("e f?g")).toHaveLength(2);
     expect(await read(root, "src/data/links.yaml")).toContain("id: e f?g");
+  });
+});
+
+describe("the body", () => {
+  const withBody = defineConfig({
+    name: "Test Site",
+    repo: { owner: "o", name: "r", branch: "main" },
+    collections: {
+      docs: collection({
+        label: "Docs",
+        singular: "doc",
+        path: "src/content/docs/*.mdx",
+        schema: { title: fields.text({ required: true }) },
+      }),
+    },
+  });
+  const docs = {
+    "src/content/docs/one.mdx": "---\ntitle: One\n---\n\nFirst.\n",
+  };
+  /** Types into the body's editor, as a keystroke would. */
+  const typeInBody = (text: string) => {
+    const { editor } = document.querySelector(".ProseMirror") as HTMLElement & {
+      editor: Editor;
+    };
+    act(() => {
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, text);
+    });
+  };
+
+  it("is unsaved, and can be saved, as soon as it is typed in", async () => {
+    const { root } = await openPanel(withBody, {
+      url: "/collections/docs/one",
+      files: docs,
+    });
+    await screen.findByDisplayValue("One");
+    typeInBody(" Just typed.");
+    // At once, not after the editor's pause before it reports the text.
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await screen.findByText("Saved to disk");
+    expect(await read(root, "src/content/docs/one.mdx")).toContain(
+      "First. Just typed.",
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Unsaved changes")).toBeNull(),
+    );
+  });
+
+  it("keeps what is typed just before it is saved", async () => {
+    const { root } = await openPanel(withBody, {
+      url: "/collections/docs/one",
+      files: docs,
+    });
+    await screen.findByDisplayValue("One");
+    fireEvent.change(titleInput(), { target: { value: "Uno" } });
+    const release = holdRequests("PUT");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect((saveButton() as HTMLButtonElement).disabled).toBe(true),
+    );
+    typeInBody(" Typed while saving.");
+    release();
+    await screen.findByText("Saved to disk");
+    const saved = await read(root, "src/content/docs/one.mdx");
+    expect(saved).toContain("title: Uno");
+    expect(saved).not.toContain("Typed while saving.");
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  });
+
+  it("keeps what is typed just before a new entry is created", async () => {
+    const { root } = await openPanel(withBody, {
+      url: "/collections/docs/new",
+      files: {},
+    });
+    await screen.findByText("New doc");
+    fireEvent.change(titleInput(), { target: { value: "First" } });
+    const release = holdRequests("POST");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect((saveButton() as HTMLButtonElement).disabled).toBe(true),
+    );
+    // Typed less than the editor's pause before the save completes.
+    typeInBody("Typed while saving.");
+    release();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe("/admin/collections/docs/first"),
+    );
+    await screen.findByTitle("Delete");
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(document.querySelector(".ProseMirror")!.textContent).toContain(
+      "Typed while saving.",
+    );
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(await read(root, "src/content/docs/first.mdx")).not.toContain(
+      "Typed while saving.",
+    );
+  });
+});
+
+describe("a Markdown field in a list", () => {
+  const withList = defineConfig({
+    name: "Test Site",
+    repo: { owner: "o", name: "r", branch: "main" },
+    collections: {
+      docs: collection({
+        label: "Docs",
+        singular: "doc",
+        path: "src/content/docs/*.json",
+        schema: {
+          title: fields.text({ required: true }),
+          items: fields.array(
+            fields.object({ name: fields.text(), text: fields.markdown() }),
+          ),
+        },
+      }),
+    },
+  });
+  const files = {
+    "src/content/docs/one.json": JSON.stringify({
+      title: "One",
+      items: [
+        { name: "A", text: "Alpha" },
+        { name: "B", text: "Beta" },
+      ],
+    }),
+  };
+
+  it("drops what a removed item's field held, not giving it to the next", async () => {
+    const { root } = await openPanel(withList, {
+      url: "/collections/docs/one",
+      files,
+    });
+    await screen.findByDisplayValue("One");
+    fireEvent.click(screen.getByText("A", { selector: ".v-list__title" }));
+    const body = (await screen.findByText("Alpha")).closest(
+      ".v-list__item",
+    ) as HTMLElement;
+    const { editor } = body.querySelector(".ProseMirror") as HTMLElement & {
+      editor: Editor;
+    };
+    act(() => {
+      editor.commands.insertContentAt(
+        editor.state.doc.content.size - 1,
+        " typed",
+      );
+    });
+    // Removed before the editor's pause is over.
+    fireEvent.click(within(body).getByTitle("Remove"));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    await screen.findByText("Saved to disk");
+    expect(
+      JSON.parse(await read(root, "src/content/docs/one.json")).items,
+    ).toEqual([{ name: "B", text: "Beta" }]);
   });
 });
 
