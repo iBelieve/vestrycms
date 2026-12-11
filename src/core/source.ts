@@ -42,7 +42,13 @@ export interface CommitOptions {
   message: string;
   /** Who made the change; sources that commit as a service account credit them (e.g. as a co-author). */
   author?: { name: string; email: string };
-  /** Required for optimistic concurrency: the head the client last saw. */
+  /**
+   * The head the caller's reads were made at, for the commit to build on.
+   * If the branch has moved past it, nothing is written and the commit
+   * fails with a `BranchMovedError`, so a change checked against one
+   * version is never applied on top of another. Without it, the commit
+   * builds on the current head.
+   */
   expectedHead?: string;
 }
 
@@ -80,14 +86,23 @@ export interface SourceCommit {
   checks: SourceCheckRun[];
 }
 
+/** Where a source reads. */
+export interface ReadOptions {
+  /**
+   * The commit to read at, as `head()` returned it, rather than the current
+   * head. Sources without history (local files) read what is there.
+   */
+  at?: string;
+}
+
 export interface ContentSource {
   info(): SourceInfo;
   /** Current head commit SHA. Local sources return a synthetic value. */
   head(): Promise<string>;
   /** All files under `directory` (recursive). */
-  list(directory: string): Promise<TreeEntry[]>;
+  list(directory: string, options?: ReadOptions): Promise<TreeEntry[]>;
   /** Read a file, or null if it doesn't exist. */
-  read(path: string): Promise<FileData | null>;
+  read(path: string, options?: ReadOptions): Promise<FileData | null>;
   /** Apply a set of changes as one commit. */
   commit(changes: FileChange[], options: CommitOptions): Promise<CommitInfo>;
   /**
@@ -113,6 +128,18 @@ export class SourceError extends Error {
   ) {
     super(message);
     this.name = "SourceError";
+  }
+}
+
+/**
+ * A commit refused because the branch moved while it was being made.
+ * Nothing was written; the change can be checked and made again on the
+ * new head.
+ */
+export class BranchMovedError extends SourceError {
+  constructor() {
+    super("The branch changed while saving.", 409, "conflict");
+    this.name = "BranchMovedError";
   }
 }
 
@@ -175,10 +202,29 @@ export function withAuthor(
   return {
     info: () => source.info(),
     head: () => source.head(),
-    list: (directory) => source.list(directory),
-    read: (path) => source.read(path),
+    list: (directory, options) => source.list(directory, options),
+    read: (path, options) => source.read(path, options),
     commit: (changes, options) =>
       source.commit(changes, { author, ...options }),
+    recentCommits: source.recentCommits?.bind(source),
+    prefetch: source.prefetch?.bind(source),
+  };
+}
+
+/**
+ * Wraps a source so it reads at commit `head` and commits on it: a commit
+ * after the branch has moved fails with a `BranchMovedError`, so what was
+ * read is what the commit replaces.
+ */
+export function pinnedTo(source: ContentSource, head: string): ContentSource {
+  return {
+    info: () => source.info(),
+    head: () => Promise.resolve(head),
+    list: (directory, options) =>
+      source.list(directory, { at: head, ...options }),
+    read: (path, options) => source.read(path, { at: head, ...options }),
+    commit: (changes, options) =>
+      source.commit(changes, { expectedHead: head, ...options }),
     recentCommits: source.recentCommits?.bind(source),
     prefetch: source.prefetch?.bind(source),
   };

@@ -51,13 +51,23 @@ import {
 } from "./paths.js";
 import {
   base64Decode,
+  BranchMovedError,
   gitBlobSha,
+  pinnedTo,
   SourceError,
   toText,
+  type CommitInfo,
+  type CommitOptions,
   type ContentSource,
   type FileChange,
   type TreeEntry,
 } from "./source.js";
+
+/**
+ * How often a change that reads what it writes is tried, when the branch
+ * keeps moving under it (`atHead`).
+ */
+const COMMIT_ATTEMPTS = 3;
 
 export interface EntrySummary {
   slug: string;
@@ -326,9 +336,50 @@ export class ContentService {
       }),
     };
     if (slug === null) refuseCreate(col);
-    return save.pattern.single
-      ? this.saveListEntry(save)
-      : this.saveFileEntry(save);
+    return this.atHead((at) =>
+      save.pattern.single ? at.saveListEntry(save) : at.saveFileEntry(save),
+    );
+  }
+
+  /**
+   * Runs a change on the branch as it is at one head: `change` is given
+   * this service with its source pinned there (`pinnedTo`), so everything
+   * it reads comes from that head and its commit is refused if the branch
+   * has moved since (another save landed, or a push). Its checks therefore
+   * never pass on one version while the commit replaces another. A refused
+   * change runs again on the new head, where the checks see the other
+   * change: a save of other files goes through, one over a newer version of
+   * the same file is a conflict.
+   */
+  private async atHead<T>(
+    change: (at: ContentService) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      const head = await this.source.head();
+      const at = new ContentService(
+        this.config,
+        pinnedTo(this.source, head),
+        this.index,
+      );
+      try {
+        return await change(at);
+      } catch (e) {
+        if (!(e instanceof BranchMovedError) || attempt >= COMMIT_ATTEMPTS)
+          throw e;
+      }
+    }
+  }
+
+  /**
+   * Commits changes that don't depend on what is there (uploads, deleting a
+   * file), made again on the new head if a stale cached head got them
+   * refused.
+   */
+  private commitAnew(
+    changes: FileChange[],
+    options: CommitOptions,
+  ): Promise<CommitInfo> {
+    return this.atHead((at) => at.source.commit(changes, options));
   }
 
   /** Save an entry of a collection kept as a list in one file. */
@@ -683,21 +734,25 @@ export class ContentService {
     const format = collectionFormat(col);
     if (pattern.single) {
       const idField = col.idField ?? "id";
-      const file = await this.source.read(pattern.prefix);
-      const items = file ? parseEntryList(format, toText(file.bytes)) : [];
-      const next = items.filter((i) => String(i[idField]) !== slug);
-      if (next.length === items.length)
-        throw new SourceError("Entry not found", 404, "not_found");
-      const commit = await this.source.commit(
-        [{ path: pattern.prefix, content: serializeEntryList(format, next) }],
-        { message: this.commitMessage(col, "Delete", slug, slug, key) },
-      );
-      return { commit: commit.sha };
+      // The list is written back whole, so it must not drop an edit made to
+      // another of its entries meanwhile.
+      return this.atHead(async (at) => {
+        const file = await at.source.read(pattern.prefix);
+        const items = file ? parseEntryList(format, toText(file.bytes)) : [];
+        const next = items.filter((i) => String(i[idField]) !== slug);
+        if (next.length === items.length)
+          throw new SourceError("Entry not found", 404, "not_found");
+        const commit = await at.source.commit(
+          [{ path: pattern.prefix, content: serializeEntryList(format, next) }],
+          { message: this.commitMessage(col, "Delete", slug, slug, key) },
+        );
+        return { commit: commit.sha };
+      });
     }
     if (!isSafeSlug(slug))
       throw new SourceError("Invalid slug", 400, "bad_slug");
     const path = entryPath(pattern, slug);
-    const commit = await this.source.commit([{ path, delete: true }], {
+    const commit = await this.commitAnew([{ path, delete: true }], {
       message: this.commitMessage(col, "Delete", slug, slug, key),
     });
     return { commit: commit.sha };
@@ -731,6 +786,14 @@ export class ContentService {
     input: SaveEntryInput,
   ): Promise<{ sha: string; commit: string }> {
     const s = this.singleton(key);
+    return this.atHead((at) => at.saveSingletonAt(key, s, input));
+  }
+
+  private async saveSingletonAt(
+    key: string,
+    s: SingletonConfig,
+    input: SaveEntryInput,
+  ): Promise<{ sha: string; commit: string }> {
     const format = collectionFormat(s);
     const path = normalizePath(s.path);
     const existing = await this.source.read(path);
@@ -845,7 +908,7 @@ export class ContentService {
       changes.push({ path, content: base64Decode(f.base64) });
       paths.push(path);
     }
-    const commit = await this.source.commit(changes, {
+    const commit = await this.commitAnew(changes, {
       message:
         files.length === 1
           ? `Upload ${basename(paths[0])} to ${dir}`
@@ -870,7 +933,7 @@ export class ContentService {
         "bad_path",
       );
     }
-    const commit = await this.source.commit([{ path: n, delete: true }], {
+    const commit = await this.commitAnew([{ path: n, delete: true }], {
       message: `Delete ${basename(n)}`,
     });
     return { commit: commit.sha };

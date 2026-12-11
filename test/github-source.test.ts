@@ -10,7 +10,7 @@ import { collection, defineConfig, fields } from "../src/config/index.js";
 import { ContentService } from "../src/core/service.js";
 import { GitHubSource } from "../src/core/sources/github.js";
 import { MemoryCache } from "../src/core/cache.js";
-import { base64Decode, toText } from "../src/core/source.js";
+import { base64Decode, BranchMovedError, toText } from "../src/core/source.js";
 
 const blobs = new Map<string, Uint8Array>();
 const trees = new Map<
@@ -219,11 +219,13 @@ describe("GitHubSource shared loads", () => {
             { status: 201 },
           );
         if (p === "/git/refs/heads/main") {
-          if (options.conflict)
+          if (options.conflict) {
+            branchHead = "c9"; // someone else pushed
             return Response.json(
               { message: "Update is not a fast forward" },
               { status: 422 },
             );
+          }
           branchHead = "c1";
           return Response.json({ object: { sha: "c1" } });
         }
@@ -412,6 +414,37 @@ describe("GitHubSource.commit", () => {
     );
     expect(commits.get(c2.sha)!.parents).toEqual([c1.sha]);
     expect(await text("src/content/sermons/new.mdx")).toContain("Newer");
+  });
+
+  it("reads at an older commit when asked", async () => {
+    const path = "src/content/sermons/new.mdx";
+    const then = await src.read(path, { at: c1.sha });
+    expect(toText(then!.bytes)).toContain("title: New\n");
+    expect(await src.read(path, { at: baseCommit })).toBeNull();
+    const listed = await src.list("src/content/sermons", { at: baseCommit });
+    expect(listed.map((f) => f.path)).toEqual(["src/content/sermons/old.mdx"]);
+  });
+
+  it("builds on the head it is given, and refuses it once the branch moved", async () => {
+    const reachedHead = head;
+    const older = commits.get(reachedHead)!.parents[0];
+    // Reads made at an older head: committing on it would undo the newer one.
+    await expect(
+      src.commit([{ path: "a.txt", content: "x" }], {
+        message: "stale",
+        expectedHead: older,
+      }),
+    ).rejects.toBeInstanceOf(BranchMovedError);
+    expect(head).toBe(reachedHead);
+    const made = [...commits.values()].at(-1)!;
+    expect(made.parents).toEqual([older]);
+
+    const ok = await src.commit([{ path: "a.txt", content: "y" }], {
+      message: "current",
+      expectedHead: reachedHead,
+    });
+    expect(commits.get(ok.sha)!.parents).toEqual([reachedHead]);
+    expect(head).toBe(ok.sha);
   });
 
   it("reports a non-fast-forward ref update as a conflict", async () => {
