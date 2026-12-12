@@ -64,6 +64,11 @@ main consumer; keep it free of site-specific code.
   panel loads them through the API) (`vitest.config.ts`).
 - `test/fixtures/mdx` files must round-trip byte for byte, so Prettier skips
   them; write them in the serializer's canonical style.
+- `test/oxfmt.test.ts` runs the `oxfmt` CLI (a devDependency) over small
+  projects and checks that the control panel's formatting matches it file
+  for file. When an Oxfmt upgrade fails it, Oxfmt's output for content has
+  moved away from Prettier's: see how `src/integration/oxfmt.ts` maps the
+  config before changing the test.
 - The fixtures also pass through the editor schema
   (`test/editor-schema.test.ts`), and `test/editor-commands.test.ts` runs
   editor commands on a headless Tiptap editor (`element: null`; there is no
@@ -105,6 +110,10 @@ main consumer; keep it free of site-specific code.
   it would parse differently.
 - `zod` is a direct dependency only so declaration emit can name Better
   Auth's zod types (TS2883); keep its range in line with `better-auth`'s.
+- `prettier` is a dependency for sites that format with Oxfmt, whose
+  content Vestry formats with its own Prettier (`src/integration/oxfmt.ts`);
+  a Prettier site's own Prettier is used for it. It is only resolved by
+  path, so `.fallowrc.json` lists it under `ignoreDependencies`.
 - Product-facing names stay "Vestry": the integration name, `virtual:vestry/*`
   modules, `VESTRY_*` variables and the `vestry` cookie prefix. Renaming any
   of these breaks existing sites.

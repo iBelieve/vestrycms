@@ -15,9 +15,15 @@ declare module "virtual:vestry/runtime" {
 
 declare module "virtual:vestry/formatter" {
   export const available: boolean;
-  /** The project's `.prettierignore`, or an empty string. */
+  /** The patterns of files to save as written (`.prettierignore`, Oxfmt's `ignorePatterns`). */
   export const ignore: string;
-  export function formatFile(text: string, filepath: string): Promise<string>;
+  /** The project's options, for `optionsFor` (`core/format-options.ts`). */
+  export const settings: import("./core/format-options.js").FormatSettings;
+  /** Formats with Prettier, given the file's options and its `filepath`. */
+  export function formatFile(
+    text: string,
+    options: Record<string, unknown>,
+  ): Promise<string>;
 }
 
 declare module "virtual:vestry/logo" {

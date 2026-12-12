@@ -1,6 +1,12 @@
-/** `virtual:vestry/formatter` in tests: the module a project without Prettier gets. */
+/** `virtual:vestry/formatter` in tests: the module a project without a formatter gets. */
 export const available = false;
 export const ignore = "";
+export const settings = {
+  defaults: {},
+  options: {},
+  overrides: [],
+  editorconfig: [],
+};
 export async function formatFile(text: string): Promise<string> {
   return text;
 }

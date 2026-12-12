@@ -10,6 +10,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -25,7 +26,10 @@ import {
 import vestry, { collection, defineConfig, fields } from "../src/index.js";
 import { buildIndex } from "../src/integration/build-index.js";
 import { nodeToFetchHandler } from "../src/integration/dev-middleware.js";
-import { formatterModule } from "../src/integration/formatter.js";
+import {
+  detectFormatter,
+  formatterModule,
+} from "../src/integration/formatter.js";
 import { logoModule } from "../src/integration/logo.js";
 
 const config = defineConfig({
@@ -207,11 +211,36 @@ describe("buildIndex", () => {
 });
 
 describe("formatterModule", () => {
-  const noop = `export const available = false;\nexport const ignore = "";\nexport async function formatFile(text) { return text; }\n`;
+  const noop = `export const available = false;\nexport const ignore = "";\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
 
-  it("is a no-op when turned off or without Prettier's browser build", async () => {
+  /** A project folder holding `files`. */
+  async function project(files: Record<string, string>): Promise<string> {
+    const dir = await mkdtemp(path.join(tmpdir(), "vestry-formatter-"));
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await writeFile(path.join(dir, name), text);
+    }
+    return dir;
+  }
+
+  /** The `settings` the module exports. */
+  const settingsOf = (source: string) =>
+    JSON.parse(/^export const settings = (.*);$/m.exec(source)![1]);
+
+  it("is a no-op when turned off, or without a formatter or Prettier's browser build", async () => {
     expect(await formatterModule(process.cwd(), false)).toBe(noop);
     expect(await formatterModule(root)).toBe(noop);
+    // The project lists Prettier, but its Prettier has no browser build.
+    await writeFile(
+      path.join(root, "package.json"),
+      '{ "devDependencies": { "prettier": "^3.0.0" } }',
+    );
+    try {
+      expect(detectFormatter(root, true)).toBe("prettier");
+      expect(await formatterModule(root)).toBe(noop);
+    } finally {
+      await rm(path.join(root, "package.json"));
+    }
   });
 
   it("formats with the project's Prettier, config and ignore file", async () => {
@@ -225,6 +254,95 @@ describe("formatterModule", () => {
         ),
       )};`,
     );
+    expect(settingsOf(source)).toMatchObject({
+      defaults: {},
+      overrides: [],
+      editorconfig: [],
+    });
+    expect(settingsOf(source).options).not.toHaveProperty("plugins");
+  });
+
+  it("detects Oxfmt, then Prettier, from the project's config and package.json", async () => {
+    const detect = async (files: Record<string, string>, format?: boolean) => {
+      const dir = await project(files);
+      try {
+        return detectFormatter(dir, format);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    };
+    const pkg = (deps: object) => JSON.stringify({ devDependencies: deps });
+    expect(await detect({})).toBeNull();
+    expect(await detect({ "package.json": "not json" })).toBeNull();
+    expect(await detect({ ".oxfmtrc.json": "{}" })).toBe("oxfmt");
+    expect(await detect({ "oxfmt.config.ts": "" })).toBe("oxfmt");
+    expect(await detect({ "package.json": pkg({ oxfmt: "1" }) })).toBe("oxfmt");
+    expect(
+      await detect({
+        "package.json": pkg({ oxfmt: "1", prettier: "3" }),
+        ".prettierrc": "{}",
+      }),
+    ).toBe("oxfmt");
+    expect(await detect({ "package.json": pkg({ prettier: "3" }) })).toBe(
+      "prettier",
+    );
+    expect(await detect({ ".prettierrc.json": "{}" })).toBe("prettier");
+    expect(await detect({ "prettier.config.mjs": "" })).toBe("prettier");
+    expect(await detect({ "package.json": '{ "prettier": {} }' })).toBe(
+      "prettier",
+    );
+    expect(await detect({ ".oxfmtrc.json": "{}" }, false)).toBeNull();
+    expect(detectFormatter(root, "oxfmt")).toBe("oxfmt");
+    expect(detectFormatter(root, "prettier")).toBe("prettier");
+  });
+
+  it("formats as Oxfmt with Vestry's Prettier, its config, editorconfig and ignore patterns", async () => {
+    const dir = await project({
+      ".oxfmtrc.jsonc": `{
+        // Comments and trailing commas, as in Oxfmt's own configs.
+        "$schema": "./node_modules/oxfmt/configuration_schema.json",
+        "printWidth": 90,
+        "sortImports": true,
+        "overrides": [{ "files": ["*.yaml"], "options": { "bracketSpacing": false, "sortPackageJson": false } }],
+        "ignorePatterns": ["src/content/", "*.json",],
+      }`,
+      ".prettierignore": "drafts/\n",
+      ".editorconfig": "root = true\n[*]\nindent_size = 4\n",
+    });
+    try {
+      const source = await formatterModule(dir);
+      const vestryPrettier = path.dirname(
+        createRequire(import.meta.url).resolve("prettier/package.json"),
+      );
+      expect(source).toContain(
+        `import * as prettier from ${JSON.stringify(path.join(vestryPrettier, "standalone.mjs"))};`,
+      );
+      expect(source).toContain(
+        `export const ignore = ${JSON.stringify("drafts/\n\nsrc/content/\n*.json")};`,
+      );
+      expect(settingsOf(source)).toEqual({
+        defaults: { printWidth: 100 },
+        options: { printWidth: 90 },
+        overrides: [{ files: ["*.yaml"], options: { bracketSpacing: false } }],
+        editorconfig: [{ files: ["*"], options: { tabWidth: 4 } }],
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads an oxfmt.config.ts", async () => {
+    const dir = await project({
+      "oxfmt.config.ts":
+        'const width: number = 70;\nexport default { printWidth: width, ignorePatterns: ["dist/"] };\n',
+    });
+    try {
+      const source = await formatterModule(dir);
+      expect(settingsOf(source).options).toEqual({ printWidth: 70 });
+      expect(source).toContain('export const ignore = "dist/";');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

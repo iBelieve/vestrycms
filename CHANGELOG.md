@@ -3,6 +3,28 @@
 Notable changes to Vestry. Versions follow [semantic versioning](https://semver.org);
 while Vestry is below 1.0, a minor version may change behaviour.
 
+## Unreleased
+
+### Added
+
+- **Oxfmt.** A project that formats with
+  [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) (an Oxfmt config at its
+  root, or `oxfmt` in its `package.json`) has its files formatted as `oxfmt`
+  would before they are saved: Vestry reads the config's options and
+  `overrides`, the root `.editorconfig` and Oxfmt's defaults, and runs
+  Prettier with them, as Oxfmt does for Markdown, MDX, YAML and JSON. Files
+  matching its `ignorePatterns` or `.prettierignore` are saved as written.
+  `format: "oxfmt"` or `format: "prettier"` names the formatter.
+
+### Changed
+
+- **Prettier is detected from the project's config or `package.json`**
+  (a Prettier config, or `prettier` in `dependencies` or
+  `devDependencies`), not from whether it can be resolved, so a Prettier
+  installed only for another package no longer formats a site's content.
+- `prettier` is now a dependency of Vestry rather than an optional peer
+  dependency.
+
 ## 0.9.0
 
 ### Added
