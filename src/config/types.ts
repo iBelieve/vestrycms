@@ -685,14 +685,17 @@ export interface VestryConfig {
   /** Default commit message template. */
   commitMessage?: string;
   /**
-   * Format files with the project's Prettier before saving, when Prettier is
-   * installed. Defaults to true. Set to false if Prettier does not format
-   * your content safely: its MDX support predates MDX 2 and can break, for
-   * example, a blockquote that contains inline HTML. Files are then saved
-   * exactly as the editor serialises them, so add the content directories to
-   * `.prettierignore`.
+   * Format files before saving as the project's formatter would. Defaults to
+   * true: Oxfmt when the project has an Oxfmt config (`.oxfmtrc.json`, …) or
+   * lists `oxfmt` in its `package.json`, else Prettier when it has a Prettier
+   * config or lists `prettier`. `"oxfmt"` or `"prettier"` names the
+   * formatter instead. Set to false to save files exactly as the editor
+   * serialises them, for example if Prettier does not format your content
+   * safely: its MDX support (which Oxfmt uses too) predates MDX 2 and can
+   * break a blockquote that contains inline HTML. Then add the content
+   * directories to `.prettierignore` or Oxfmt's `ignorePatterns`.
    */
-  format?: boolean;
+  format?: boolean | "prettier" | "oxfmt";
   /** The sign-in page. */
   signIn?: SignInConfig;
   /** Sign-in: who may edit. Users sign in with a code emailed to them. */

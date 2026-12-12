@@ -21,10 +21,12 @@ React app served from your site at `/admin`, and every save is a commit.
   with ETag revalidation, per-SHA caching and a build-time index, so the
   panel stays snappy; the only database is the small one sign-in needs. `astro dev` edits your working
   copy directly.
-- **Prettier-clean commits.** When the project has Prettier installed, files
-  are formatted with the project's own config before they are committed
-  (`format: false` turns this off, and files in `.prettierignore` are left
-  as written).
+- **Formatter-clean commits.** When the project formats with
+  [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) or Prettier, files are
+  formatted with the project's own config before they are committed, so
+  `oxfmt --check` or `prettier --check` passes (`format: false` turns this
+  off, and files the formatter ignores are left as written; see
+  [Formatting](#formatting)).
 
 ## Setup
 
@@ -228,8 +230,8 @@ Routes injected into the site:
 
 Virtual modules provided by the Vite plugin: `virtual:vestry/config`,
 `virtual:vestry/runtime`, `virtual:vestry/index` (build-time frontmatter
-index keyed by git blob SHA), `virtual:vestry/formatter` (Prettier, when
-installed) and `virtual:vestry/logo` (`onDark` and `onLight`, each logo's
+index keyed by git blob SHA), `virtual:vestry/formatter` (Prettier, set up
+as the project's formatter would run it) and `virtual:vestry/logo` (`onDark` and `onLight`, each logo's
 build asset URL or `null`).
 
 The index is bundled into the server, so it holds only what entry lists
@@ -276,9 +278,10 @@ from the injected Astro endpoint in production. Both call the same
   cells and headings, at the end of a paragraph, and before a line that
   would begin with a tag. `<br />` in the source is read as a line break.
 - Saving composes the full file (YAML frontmatter + body) in the browser,
-  formats it with Prettier when available, and sends it with the blob SHA
-  the editor loaded. A changed SHA is reported as a conflict. If Prettier
-  would change what the body says (see [Prettier and MDX](#prettier-and-mdx)),
+  formats it as the project's formatter would (see
+  [Formatting](#formatting)), and sends it with the blob SHA the editor
+  loaded. A changed SHA is reported as a conflict. If formatting would
+  change what the body says (see [Prettier and MDX](#prettier-and-mdx)),
   the body is saved as Vestry wrote it.
 - Uploads chosen from an image/file field are committed together with the
   entry in one commit.
@@ -492,22 +495,58 @@ In `.md` files the same tags are raw HTML: they are kept as written, but
 edited as HTML snippets rather than marks, so the toolbar offers these
 formats for MDX only.
 
+### Formatting
+
+Before saving, Vestry formats a file as the project's formatter would, so
+its commits pass the project's format check. It finds the formatter itself:
+
+- **Oxfmt** when the project has an Oxfmt config at its root
+  (`.oxfmtrc.json`, `.oxfmtrc.jsonc`, `oxfmt.config.ts` or
+  `oxfmt.config.mts`) or lists `oxfmt` in its `package.json`.
+- Otherwise **Prettier**, when the project has a Prettier config (a
+  `.prettierrc*`, a `prettier.config.*` or a `prettier` key in
+  `package.json`) or lists `prettier` in its `package.json`. Vestry uses the
+  project's own Prettier and resolves its config in Node.
+
+`format: "oxfmt"` or `format: "prettier"` names the formatter instead, and
+`format: false` saves every file exactly as the editor serializes it.
+
+Oxfmt formats JavaScript and TypeScript itself, but Markdown, MDX, YAML and
+the rest of what Vestry saves with the Prettier it bundles, given the
+options from its config. Oxfmt can't run in a browser, so Vestry does the
+same with its own Prettier: it reads the root config's options,
+`overrides` and `associations`, fills in what they leave unset from the
+root `.editorconfig` (line endings, indentation, line length, the final
+newline) and Oxfmt's defaults (a print width of 100), and keeps only the
+options Prettier shares, and `insertFinalNewline`. Other options of Oxfmt's
+own, such as `sortImports`, are not applied; nested configs in
+subdirectories are not read; and an `oxfmt.config.ts` needs a Node that
+strips types (22.18 or later). A config Vestry can't read turns formatting
+off, with a warning, rather than failing the build. Code blocks in
+Markdown and MDX are formatted too (JavaScript, TypeScript, CSS, HTML,
+GraphQL, JSON, YAML), as `oxfmt` and `prettier` do. `test/oxfmt.test.ts`
+formats projects with the `oxfmt` CLI and checks that Vestry's output is
+the same, file for file.
+
+A file the formatter is told to leave alone is saved as written: one listed
+in `.prettierignore` (which Oxfmt reads too), or matching Oxfmt's
+`ignorePatterns`. The two are read apart, as Oxfmt reads them, so a `!` in
+one doesn't bring back a file the other ignores.
+
 ### Prettier and MDX
 
-Prettier's MDX parser predates MDX 2. A paragraph or list item that _begins_
+Prettier's MDX parser, which Oxfmt also uses, predates MDX 2. A paragraph or list item that _begins_
 with a tag (`<u>Note:</u> …`, `<span class="lead">…</span>`) is a JSX block
 to it: an element longer than the print width is spread over several lines,
 which MDX then reads as a block element wrapped around a paragraph, and a
 Markdown hard break inside becomes a stray backslash. Vestry therefore
 checks Prettier's output before saving, and if the body no longer parses to
 the same document it keeps Prettier's frontmatter and its own body. Such a
-file fails `prettier --check`, and `prettier --write` would damage it, so
-list those content files in `.prettierignore`.
-
-Vestry honours `.prettierignore` when it saves: a file the project tells
-Prettier to ignore is written exactly as the editor serializes it. Ignoring
-the content directory is the simplest setup for content with a lot of inline
-tags, and keeps `prettier --check` and the control panel in agreement.
+file fails `prettier --check` (or `oxfmt --check`), and `--write` would
+damage it, so list those content files in `.prettierignore` or Oxfmt's
+`ignorePatterns`. Ignoring the content directory is the simplest setup for
+content with a lot of inline tags, and keeps the format check and the
+control panel in agreement.
 
 ## Trees (menus)
 
@@ -957,6 +996,9 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
   save as.
 - `test/format.test.ts`: saving keeps the body as written where Prettier
   would change the document.
+- `test/oxfmt.test.ts`: reading Oxfmt's config and `.editorconfig`, and, for
+  a few projects, the `oxfmt` CLI's output against Vestry's own for every
+  file (the MDX fixtures, Markdown, YAML and JSON).
 - `test/paths.test.ts`: template placeholders and filters, and the config
   errors for them.
 - `test/service.test.ts`: `ContentService` on the local source in a

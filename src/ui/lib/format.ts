@@ -1,24 +1,30 @@
 /// <reference path="../../env.d.ts" />
 import type { EntryFormat } from "../../config/types.js";
+import { optionsFor } from "../../core/format-options.js";
 import { ignoreMatcher } from "../../core/ignore.js";
 import { keepDocument } from "../../mdx/index.js";
 
 /**
- * Formats a file with the project's Prettier (via `virtual:vestry/formatter`).
- * Prettier is loaded lazily on first save so it stays out of the initial bundle.
- * Files matched by the project's `.prettierignore` are returned as written.
+ * Formats a file as the project's Prettier or Oxfmt would (via
+ * `virtual:vestry/formatter`). Prettier is loaded lazily on first save so it
+ * stays out of the initial bundle. Files the formatter is told to ignore
+ * are returned as written.
  */
 async function formatSource(text: string, filepath: string): Promise<string> {
   const mod = await import("virtual:vestry/formatter");
   if (!mod.available) return text;
-  // The ignore file cannot change while the page is open.
-  ignored ??= ignoreMatcher(mod.ignore);
-  return ignored(filepath) ? text : mod.formatFile(text, filepath);
+  // The ignore files cannot change while the page is open.
+  ignored ??= mod.ignore.map(ignoreMatcher);
+  if (ignored.some((matches) => matches(filepath))) return text;
+  return mod.formatFile(text, {
+    ...optionsFor(filepath, mod.settings),
+    filepath,
+  });
 }
 
-let ignored: ((path: string) => boolean) | undefined;
+let ignored: ((path: string) => boolean)[] | undefined;
 
-/** Formats an entry's file, keeping the body as written where Prettier would change what it says. */
+/** Formats an entry's file, keeping the body as written where formatting would change what it says. */
 export async function formatEntry(
   text: string,
   filepath: string,
