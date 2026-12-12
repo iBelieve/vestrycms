@@ -7,10 +7,13 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { optionsFor, type FormatSettings } from "../src/core/format-options.js";
-import { ignoreMatcher } from "../src/core/ignore.js";
-import { formatterModule } from "../src/integration/formatter.js";
 import {
   expandBraces,
+  globMatcher,
+  ignoreMatcher,
+} from "../src/core/ignore.js";
+import { formatterModule } from "../src/integration/formatter.js";
+import {
   parseEditorconfig,
   parseJsonc,
   prettierOptions,
@@ -22,19 +25,20 @@ describe("parseJsonc", () => {
       parseJsonc(`{
         // a comment
         "a": "// not a comment", /* another */
-        "b": ["x /* y */", "say \\"hi\\"",],
-        "c": { "d": 1, },
+        "b": ["x /* y */", "say \\"hi\\"", "a, ]", "b,}",],
+        "c": { "d": 1, // the last
+        },
       }`),
     ).toEqual({
       a: "// not a comment",
-      b: ["x /* y */", 'say "hi"'],
+      b: ["x /* y */", 'say "hi"', "a, ]", "b,}"],
       c: { d: 1 },
     });
   });
 });
 
 describe("prettierOptions", () => {
-  it("keeps only the options Prettier shares", () => {
+  it("keeps only the options Prettier shares, and insertFinalNewline", () => {
     expect(
       prettierOptions({
         $schema: "x",
@@ -44,7 +48,11 @@ describe("prettierOptions", () => {
         sortPackageJson: false,
         insertFinalNewline: false,
       }),
-    ).toEqual({ printWidth: 80, proseWrap: "always" });
+    ).toEqual({
+      printWidth: 80,
+      proseWrap: "always",
+      insertFinalNewline: false,
+    });
   });
 });
 
@@ -64,7 +72,7 @@ max_line_length = off
 max_line_length = 72
 trim_trailing_whitespace = false
 
-[Makefile]
+[/Makefile]
 indent_style = tab
 indent_size = tab
 tab_width = 8
@@ -75,11 +83,36 @@ charset = latin1
     ).toEqual([
       {
         files: ["*"],
-        options: { endOfLine: "crlf", useTabs: false, tabWidth: 4 },
+        properties: {
+          end_of_line: "crlf",
+          indent_style: "space",
+          indent_size: "4",
+          max_line_length: "off",
+        },
       },
-      { files: ["*.md", "*.mdx"], options: { printWidth: 72 } },
-      { files: ["Makefile"], options: { useTabs: true, tabWidth: 8 } },
+      { files: ["*.{md,mdx}"], properties: { max_line_length: "72" } },
+      {
+        files: ["./Makefile"],
+        properties: { indent_style: "tab", indent_size: "tab", tab_width: "8" },
+      },
     ]);
+  });
+});
+
+describe("globMatcher", () => {
+  it("matches a name in any directory, and a path from the root", () => {
+    const matches = (patterns: string[], path: string) =>
+      globMatcher(patterns)(path);
+    expect(matches(["*.md"], "a/b.md")).toBe(true);
+    expect(matches(["*.{yml,yaml}"], "a/b.yaml")).toBe(true);
+    expect(matches(["notes/*.md"], "notes/a.md")).toBe(true);
+    expect(matches(["notes/*.md"], "notes/sub/a.md")).toBe(false);
+    expect(matches(["notes/**"], "notes/sub/a.md")).toBe(true);
+    // A directory's name doesn't match the files in it.
+    expect(matches(["notes"], "notes/a.md")).toBe(false);
+    expect(matches(["./a.md"], "a.md")).toBe(true);
+    expect(matches(["./a.md"], "b/a.md")).toBe(false);
+    expect(matches([], "a.md")).toBe(false);
   });
 
   it("expands every brace group", () => {
@@ -98,7 +131,7 @@ describe("optionsFor", () => {
     defaults: { printWidth: 100, tabWidth: 2 },
     options: { proseWrap: "always" },
     overrides: [
-      { files: ["*.md"], options: { printWidth: 60 } },
+      { files: ["*.{md,mdx}"], options: { printWidth: 60 } },
       {
         files: ["docs/*.md"],
         excludeFiles: ["docs/keep.md"],
@@ -106,13 +139,21 @@ describe("optionsFor", () => {
       },
     ],
     editorconfig: [
-      { files: ["*"], options: { tabWidth: 4, printWidth: 120 } },
-      { files: ["*.md"], options: { proseWrap: "preserve" } },
+      {
+        files: ["*"],
+        properties: { indent_size: "4", max_line_length: "120" },
+      },
+      { files: ["*.md"], properties: { insert_final_newline: "false" } },
+      {
+        files: ["*.yaml"],
+        properties: { indent_size: "unset", max_line_length: "off" },
+      },
+      { files: ["*.json"], properties: { tab_width: "8", indent_size: "tab" } },
     ],
   };
 
   it("applies the config, then its overrides, over editorconfig and the defaults", () => {
-    expect(optionsFor("data.yaml", settings)).toEqual({
+    expect(optionsFor("data.yml", settings)).toEqual({
       printWidth: 120,
       tabWidth: 4,
       proseWrap: "always",
@@ -121,14 +162,25 @@ describe("optionsFor", () => {
       printWidth: 60,
       tabWidth: 4,
       proseWrap: "always",
+      insertFinalNewline: false,
     });
-    expect(optionsFor("docs/a.md", settings)).toEqual({
+    expect(optionsFor("docs/a.md", settings)).toMatchObject({
       printWidth: 40,
-      tabWidth: 4,
       proseWrap: "never",
     });
     expect(optionsFor("docs/keep.md", settings).printWidth).toBe(60);
     expect(optionsFor("docs/sub/a.md", settings).printWidth).toBe(60);
+  });
+
+  it("merges a file's editorconfig sections before reading them", () => {
+    // `unset` and `off` clear what an earlier section set.
+    expect(optionsFor("data.yaml", settings)).toEqual({
+      printWidth: 100,
+      tabWidth: 2,
+      proseWrap: "always",
+    });
+    // `tab_width` wins over `indent_size` (not `tab`, which is skipped).
+    expect(optionsFor("data.json", settings).tabWidth).toBe(8);
   });
 });
 
@@ -147,6 +199,8 @@ const files: Record<string, string> = {
   "data/site.yaml": `title:   "Site's \\"title\\""\nsocial: {twitter: x, github:   y}\nitems:\n    - name: 'one'\n      tags: [a,   b]\n    - name: two\nlong: ${prose}\n`,
   "data/menu.yml": `- label: Home\n  children: [{label: A}, {label: B}]\n`,
   "data/nav.json": `{"main":[{"label":"Home","href":"/"},{"label":"About us and our long history, which goes back a very long way indeed","href":"/about","children":[]}],"n":1}\n`,
+  "notes/code.md": `# Code\n\n\`\`\`ts\nconst  a:number=1\n\`\`\`\n\n\`\`\`css\na{color:red}\n\`\`\`\n\n\`\`\`html\n<div><p>hi</p>\n</div>\n\`\`\`\n\n\`\`\`graphql\nquery{a{b}}\n\`\`\`\n\n\`\`\`vue\n<template><div>x</div></template>\n\`\`\`\n`,
+  "pages/esm.md": `import {a,b} from 'x'\n\n#   Esm\n`,
   "content/page.mdx": `---\ntitle:   'A page'\ntags: [one,two]\n---\nimport Figure from "../components/Figure.astro"\nimport {a,b} from '../lib'\n\n${prose}\n\n<Figure src="x.jpg" caption='A caption that is rather long, to see how it is wrapped by the formatter here' />\n\n${list}`,
 };
 for (const name of readdirSync(fixtures))
@@ -186,6 +240,29 @@ describe.each([
       "[*]\nmax_line_length = 60\nindent_size = 3\n[*.md]\nmax_line_length = 40\n",
     changed: ["notes/a.md", "data/nav.json"],
   },
+  {
+    project:
+      "brace and directory globs, associations, the final newline and editorconfig's sections merged",
+    config: `{
+      "overrides": [
+        { "files": ["*.{yml,json}"], "options": { "bracketSpacing": false } },
+        { "files": ["data"], "options": { "printWidth": 30 } },
+        { "files": ["notes/**"], "excludeFiles": ["**/keep.{md,txt}"], "options": { "proseWrap": "always" } },
+        { "files": ["*.yml"], "options": { "insertFinalNewline": false } },
+      ],
+      "associations": [{ "files": ["pages/*.md"], "language": "mdx" }],
+      "ignorePatterns": ["drafts/", "!ignored.md"],
+    }`,
+    editorconfig:
+      "[*]\nindent_size = 3\ntab_width = 6\n[*.md]\ninsert_final_newline = false\n[*.yaml]\ntab_width = unset\nmax_line_length = 40\n[/data/site.yaml]\nmax_line_length = off\n[*.json]\nindent_size = tab\n",
+    changed: [
+      "notes/a.md",
+      "notes/code.md",
+      "data/menu.yml",
+      "data/nav.json",
+      "pages/esm.md",
+    ],
+  },
 ])(
   "formatting as Oxfmt, with $project",
   ({ config, editorconfig, changed }) => {
@@ -224,7 +301,8 @@ describe.each([
       )) as typeof import("virtual:vestry/formatter");
       expect(mod.available).toBe(true);
       const text = files[name];
-      const formatted = ignoreMatcher(mod.ignore)(name)
+      const ignored = mod.ignore.some((source) => ignoreMatcher(source)(name));
+      const formatted = ignored
         ? text
         : await mod.formatFile(text, {
             ...optionsFor(name, mod.settings),

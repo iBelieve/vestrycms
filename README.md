@@ -514,18 +514,24 @@ its commits pass the project's format check. It finds the formatter itself:
 Oxfmt formats JavaScript and TypeScript itself, but Markdown, MDX, YAML and
 the rest of what Vestry saves with the Prettier it bundles, given the
 options from its config. Oxfmt can't run in a browser, so Vestry does the
-same with its own Prettier: it reads the root config's options and
-`overrides`, fills in what they leave unset from the root `.editorconfig`
-(line endings, indentation, line length) and Oxfmt's defaults (a print
-width of 100), and keeps only the options Prettier shares. Options of
-Oxfmt's own, such as `sortImports`, are not applied; nested configs in
+same with its own Prettier: it reads the root config's options,
+`overrides` and `associations`, fills in what they leave unset from the
+root `.editorconfig` (line endings, indentation, line length, the final
+newline) and Oxfmt's defaults (a print width of 100), and keeps only the
+options Prettier shares, and `insertFinalNewline`. Other options of Oxfmt's
+own, such as `sortImports`, are not applied; nested configs in
 subdirectories are not read; and an `oxfmt.config.ts` needs a Node that
-strips types (22.18 or later). `test/oxfmt.test.ts` formats projects with
-the `oxfmt` CLI and checks that Vestry's output is the same, file for file.
+strips types (22.18 or later). A config Vestry can't read turns formatting
+off, with a warning, rather than failing the build. Code blocks in
+Markdown and MDX are formatted too (JavaScript, TypeScript, CSS, HTML,
+GraphQL, JSON, YAML), as `oxfmt` and `prettier` do. `test/oxfmt.test.ts`
+formats projects with the `oxfmt` CLI and checks that Vestry's output is
+the same, file for file.
 
 A file the formatter is told to leave alone is saved as written: one listed
 in `.prettierignore` (which Oxfmt reads too), or matching Oxfmt's
-`ignorePatterns`.
+`ignorePatterns`. The two are read apart, as Oxfmt reads them, so a `!` in
+one doesn't bring back a file the other ignores.
 
 ### Prettier and MDX
 

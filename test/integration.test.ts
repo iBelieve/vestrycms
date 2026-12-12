@@ -211,7 +211,7 @@ describe("buildIndex", () => {
 });
 
 describe("formatterModule", () => {
-  const noop = `export const available = false;\nexport const ignore = "";\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
+  const noop = `export const available = false;\nexport const ignore = [];\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
 
   /** A project folder holding `files`. */
   async function project(files: Record<string, string>): Promise<string> {
@@ -248,11 +248,11 @@ describe("formatterModule", () => {
     expect(source).toContain("export const available = true;");
     expect(source).toMatch(/import \* as prettier from ".*standalone\.mjs";/);
     expect(source).toContain(
-      `export const ignore = ${JSON.stringify(
+      `export const ignore = ${JSON.stringify([
         await import("node:fs").then((fs) =>
           fs.readFileSync(".prettierignore", "utf8"),
         ),
-      )};`,
+      ])};`,
     );
     expect(settingsOf(source)).toMatchObject({
       defaults: {},
@@ -318,13 +318,13 @@ describe("formatterModule", () => {
         `import * as prettier from ${JSON.stringify(path.join(vestryPrettier, "standalone.mjs"))};`,
       );
       expect(source).toContain(
-        `export const ignore = ${JSON.stringify("drafts/\n\nsrc/content/\n*.json")};`,
+        `export const ignore = ${JSON.stringify(["drafts/\n", "src/content/\n*.json"])};`,
       );
       expect(settingsOf(source)).toEqual({
         defaults: { printWidth: 100 },
         options: { printWidth: 90 },
         overrides: [{ files: ["*.yaml"], options: { bracketSpacing: false } }],
-        editorconfig: [{ files: ["*"], options: { tabWidth: 4 } }],
+        editorconfig: [{ files: ["*"], properties: { indent_size: "4" } }],
       });
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -339,8 +339,23 @@ describe("formatterModule", () => {
     try {
       const source = await formatterModule(dir);
       expect(settingsOf(source).options).toEqual({ printWidth: 70 });
-      expect(source).toContain('export const ignore = "dist/";');
+      expect(source).toContain('export const ignore = ["dist/"];');
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("is a no-op, not an error, when the Oxfmt config can't be read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const dir = await project({ ".oxfmtrc.json": "{ printWidth: 70 }" });
+    try {
+      expect(await formatterModule(dir)).toBe(noop);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringMatching(/Could not read the Oxfmt config/),
+        expect.any(SyntaxError),
+      );
+    } finally {
+      warn.mockRestore();
       await rm(dir, { recursive: true, force: true });
     }
   });

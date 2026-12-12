@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
+  EditorconfigSection,
   FormatOptions,
   FormatRule,
   FormatSettings,
@@ -26,7 +27,10 @@ const OXFMT_CONFIGS = [
 /** Oxfmt's defaults where they differ from Prettier's. */
 const OXFMT_DEFAULTS: FormatOptions = { printWidth: 100 };
 
-/** Options Oxfmt shares with Prettier that bear on the files Vestry saves. */
+/**
+ * Options Oxfmt shares with Prettier that bear on the files Vestry saves, and
+ * Oxfmt's `insertFinalNewline`, which the formatter module applies itself.
+ */
 const PRETTIER_OPTIONS = new Set([
   "arrowParens",
   "bracketSameLine",
@@ -34,6 +38,7 @@ const PRETTIER_OPTIONS = new Set([
   "embeddedLanguageFormatting",
   "endOfLine",
   "htmlWhitespaceSensitivity",
+  "insertFinalNewline",
   "jsxSingleQuote",
   "objectWrap",
   "printWidth",
@@ -47,12 +52,30 @@ const PRETTIER_OPTIONS = new Set([
   "useTabs",
 ]);
 
+/**
+ * Prettier's parser for each language Oxfmt's `associations` can give the
+ * kinds of file Vestry saves.
+ */
+const PARSERS: Record<string, string> = {
+  markdown: "markdown",
+  mdx: "mdx",
+  yaml: "yaml",
+  json: "json",
+  jsonc: "jsonc",
+  json5: "json5",
+};
+
 interface OxfmtConfig {
   ignorePatterns?: string[];
   overrides?: {
     files: string[];
     excludeFiles?: string[];
     options?: Record<string, unknown>;
+  }[];
+  associations?: {
+    files: string[];
+    excludeFiles?: string[];
+    language: string;
   }[];
   [option: string]: unknown;
 }
@@ -76,20 +99,41 @@ export async function oxfmtSettings(
 ): Promise<{ settings: FormatSettings; ignorePatterns: string[] }> {
   const file = findOxfmtConfig(root);
   const config = file ? await loadConfig(file) : {};
-  const { ignorePatterns = [], overrides = [], ...options } = config;
+  const {
+    ignorePatterns = [],
+    overrides = [],
+    associations = [],
+    ...options
+  } = config;
   return {
     settings: {
       defaults: OXFMT_DEFAULTS,
       options: prettierOptions(options),
-      overrides: overrides.map((rule) => ({
-        files: rule.files,
-        excludeFiles: rule.excludeFiles,
-        options: prettierOptions(rule.options ?? {}),
-      })),
+      overrides: [
+        ...overrides.map((rule) => ({
+          files: rule.files,
+          excludeFiles: rule.excludeFiles,
+          options: prettierOptions(rule.options ?? {}),
+        })),
+        ...associationRules(associations),
+      ],
       editorconfig: readEditorconfig(root),
     },
     ignorePatterns,
   };
+}
+
+/** `associations` as overrides that set Prettier's parser. */
+function associationRules(
+  associations: NonNullable<OxfmtConfig["associations"]>,
+): FormatRule[] {
+  return associations
+    .filter((rule) => PARSERS[rule.language])
+    .map((rule) => ({
+      files: rule.files,
+      excludeFiles: rule.excludeFiles,
+      options: { parser: PARSERS[rule.language] },
+    }));
 }
 
 async function loadConfig(file: string): Promise<OxfmtConfig> {
@@ -99,7 +143,10 @@ async function loadConfig(file: string): Promise<OxfmtConfig> {
   return (mod.default ?? {}) as OxfmtConfig;
 }
 
-/** Keeps the options Prettier knows, dropping Oxfmt's own (`sortImports`, …). */
+/**
+ * Keeps the options Prettier knows, and `insertFinalNewline`, dropping
+ * Oxfmt's own (`sortImports`, …).
+ */
 export function prettierOptions(options: Record<string, unknown>) {
   return Object.fromEntries(
     Object.entries(options).filter(([key]) => PRETTIER_OPTIONS.has(key)),
@@ -108,96 +155,63 @@ export function prettierOptions(options: Record<string, unknown>) {
 
 /** JSON with comments and trailing commas, as `.oxfmtrc.json` may have. */
 export function parseJsonc(text: string): OxfmtConfig {
-  let json = "";
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    if (char === '"') {
-      const end = stringEnd(text, i);
-      json += text.slice(i, end);
-      i = end - 1;
-    } else if (char === "/" && text[i + 1] === "/") {
-      const end = text.indexOf("\n", i);
-      i = (end < 0 ? text.length : end) - 1;
-    } else if (char === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2);
-      i = (end < 0 ? text.length : end + 2) - 1;
-    } else json += char;
-  }
-  return JSON.parse(json.replace(/,(\s*[\]}])/g, "$1")) as OxfmtConfig;
-}
-
-/** The index just past the string literal that starts at `start`. */
-function stringEnd(text: string, start: number): number {
-  let i = start + 1;
-  while (i < text.length && text[i] !== '"') i += text[i] === "\\" ? 2 : 1;
-  return i + 1;
+  // Strings are kept whole, so that what looks like a comment or a trailing
+  // comma inside one is left alone.
+  const json = text.replace(
+    /"(?:[^"\\]|\\.)*"|\/\/[^\n]*|\/\*[\s\S]*?\*\/|,(?=(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*[\]}])/g,
+    (token) => (token.startsWith('"') ? token : ""),
+  );
+  return JSON.parse(json) as OxfmtConfig;
 }
 
 /**
- * The root `.editorconfig`'s sections, as the Prettier options Oxfmt takes
- * from them (it reads only that one file, and ignores `root`).
+ * The root `.editorconfig`'s sections (Oxfmt reads only that one file, and
+ * ignores `root`). `optionsFor` turns a file's properties into options.
  */
-function readEditorconfig(root: string): FormatRule[] {
+function readEditorconfig(root: string): EditorconfigSection[] {
   const file = path.join(root, ".editorconfig");
   return existsSync(file) ? parseEditorconfig(readFileSync(file, "utf8")) : [];
 }
 
-export function parseEditorconfig(text: string): FormatRule[] {
-  const rules: FormatRule[] = [];
-  let properties: Record<string, string> | null = null;
-  const close = (section: string | null) => {
-    if (section !== null && properties)
-      rules.push({
-        files: expandBraces(section),
-        options: editorconfigOptions(properties),
-      });
-  };
-  let section: string | null = null;
+/** The properties Oxfmt reads. */
+const EDITORCONFIG_PROPERTIES = new Set([
+  "end_of_line",
+  "indent_style",
+  "indent_size",
+  "tab_width",
+  "max_line_length",
+  "insert_final_newline",
+]);
+
+export function parseEditorconfig(text: string): EditorconfigSection[] {
+  const sections: EditorconfigSection[] = [];
+  let section: EditorconfigSection | null = null;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#") || line.startsWith(";")) continue;
     const header = /^\[(.*)\]$/.exec(line);
     if (header) {
-      close(section);
-      section = header[1];
-      properties = {};
-    } else if (properties) {
-      const eq = line.indexOf("=");
-      if (eq > 0)
-        properties[line.slice(0, eq).trim().toLowerCase()] = line
-          .slice(eq + 1)
-          .trim()
-          .toLowerCase();
+      section = { files: [sectionGlob(header[1])], properties: {} };
+      sections.push(section);
+      continue;
     }
+    const eq = line.indexOf("=");
+    const key = line.slice(0, eq).trim().toLowerCase();
+    if (section && eq > 0 && EDITORCONFIG_PROPERTIES.has(key))
+      section.properties[key] = line
+        .slice(eq + 1)
+        .trim()
+        .toLowerCase();
   }
-  close(section);
-  return rules.filter((rule) => Object.keys(rule.options).length > 0);
-}
-
-/** The properties Oxfmt reads: line endings, indentation and line length. */
-function editorconfigOptions(props: Record<string, string>): FormatOptions {
-  const options: FormatOptions = {};
-  if (["lf", "crlf", "cr"].includes(props.end_of_line))
-    options.endOfLine = props.end_of_line;
-  if (props.indent_style === "tab") options.useTabs = true;
-  if (props.indent_style === "space") options.useTabs = false;
-  const width = Number(
-    props.indent_size === "tab" ? props.tab_width : props.indent_size,
+  return sections.filter(
+    (section) => Object.keys(section.properties).length > 0,
   );
-  if (Number.isInteger(width) && width > 0) options.tabWidth = width;
-  const lineLength = Number(props.max_line_length);
-  if (Number.isInteger(lineLength) && lineLength > 0)
-    options.printWidth = lineLength;
-  return options;
 }
 
-/** `*.{yml,yaml}` as `*.yml` and `*.yaml`. */
-export function expandBraces(glob: string): string[] {
-  const match = /\{([^{}]*,[^{}]*)\}/.exec(glob);
-  if (!match) return [glob];
-  const before = glob.slice(0, match.index);
-  const after = glob.slice(match.index + match[0].length);
-  return match[1]
-    .split(",")
-    .flatMap((choice) => expandBraces(before + choice + after));
+/**
+ * A section's glob as `globMatcher` takes it: a leading `/` anchors it to
+ * the root, as a `./` does there.
+ */
+function sectionGlob(glob: string): string {
+  return glob.startsWith("/") ? `.${glob}` : glob;
 }

@@ -10,10 +10,11 @@ while Vestry is below 1.0, a minor version may change behaviour.
 - **Oxfmt.** A project that formats with
   [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) (an Oxfmt config at its
   root, or `oxfmt` in its `package.json`) has its files formatted as `oxfmt`
-  would before they are saved: Vestry reads the config's options and
-  `overrides`, the root `.editorconfig` and Oxfmt's defaults, and runs
-  Prettier with them, as Oxfmt does for Markdown, MDX, YAML and JSON. Files
-  matching its `ignorePatterns` or `.prettierignore` are saved as written.
+  would before they are saved: Vestry reads the config's options,
+  `overrides` and `associations`, the root `.editorconfig` and Oxfmt's
+  defaults, and runs Prettier with them, as Oxfmt does for Markdown, MDX,
+  YAML and JSON (and applies `insertFinalNewline` itself). Files matching
+  its `ignorePatterns` or `.prettierignore` are saved as written.
   `format: "oxfmt"` or `format: "prettier"` names the formatter.
 
 ### Changed
@@ -24,6 +25,8 @@ while Vestry is below 1.0, a minor version may change behaviour.
   installed only for another package no longer formats a site's content.
 - `prettier` is now a dependency of Vestry rather than an optional peer
   dependency.
+- Code blocks in TypeScript, CSS, HTML and GraphQL in Markdown and MDX are
+  formatted too, as `prettier --write` formats them.
 
 ## 0.9.0
 

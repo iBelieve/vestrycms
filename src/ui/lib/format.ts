@@ -13,16 +13,16 @@ import { keepDocument } from "../../mdx/index.js";
 async function formatSource(text: string, filepath: string): Promise<string> {
   const mod = await import("virtual:vestry/formatter");
   if (!mod.available) return text;
-  // The ignore file cannot change while the page is open.
-  ignored ??= ignoreMatcher(mod.ignore);
-  if (ignored(filepath)) return text;
+  // The ignore files cannot change while the page is open.
+  ignored ??= mod.ignore.map(ignoreMatcher);
+  if (ignored.some((matches) => matches(filepath))) return text;
   return mod.formatFile(text, {
     ...optionsFor(filepath, mod.settings),
     filepath,
   });
 }
 
-let ignored: ((path: string) => boolean) | undefined;
+let ignored: ((path: string) => boolean)[] | undefined;
 
 /** Formats an entry's file, keeping the body as written where formatting would change what it says. */
 export async function formatEntry(

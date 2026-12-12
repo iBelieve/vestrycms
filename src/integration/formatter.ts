@@ -20,7 +20,8 @@ type Formatter = "prettier" | "oxfmt";
  * (see `oxfmt.ts`). The files the formatter is told to leave alone
  * (`.prettierignore`, and Oxfmt's `ignorePatterns`) are saved as written.
  *
- * `format: false` always gives the no-op module.
+ * `format: false`, and an Oxfmt config Vestry cannot read, give the no-op
+ * module.
  */
 export async function formatterModule(
   root: string,
@@ -31,11 +32,22 @@ export async function formatterModule(
   if (!prettier) return NONE;
   const prettierIgnore = readIgnore(path.join(root, ".prettierignore"));
   if (formatter === "oxfmt") {
-    const { settings, ignorePatterns } = await oxfmtSettings(root);
-    const ignore = [prettierIgnore, ...ignorePatterns].filter(Boolean);
-    return moduleSource(prettier, ignore.join("\n"), settings);
+    let oxfmt: Awaited<ReturnType<typeof oxfmtSettings>>;
+    try {
+      oxfmt = await oxfmtSettings(root);
+    } catch (error) {
+      // Formatting with options Oxfmt wouldn't use is worse than not at all.
+      console.warn(
+        "[vestry] Could not read the Oxfmt config, so saves are not formatted:",
+        error,
+      );
+      return NONE;
+    }
+    // Each is a source of its own: a `!` in one doesn't undo the other.
+    const ignore = [prettierIgnore, oxfmt.ignorePatterns.join("\n")];
+    return moduleSource(prettier, ignore.filter(Boolean), oxfmt.settings);
   }
-  return moduleSource(prettier, prettierIgnore, {
+  return moduleSource(prettier, [prettierIgnore].filter(Boolean), {
     defaults: {},
     options: await prettierConfig(root, prettier.require),
     overrides: [],
@@ -43,7 +55,7 @@ export async function formatterModule(
   });
 }
 
-const NONE = `export const available = false;\nexport const ignore = "";\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
+const NONE = `export const available = false;\nexport const ignore = [];\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
 
 /**
  * Which formatter the project uses: Oxfmt if it has an Oxfmt config or lists
@@ -96,6 +108,18 @@ function hasPrettierConfig(root: string): boolean {
   }
 }
 
+/** The Prettier plugins for the files Vestry saves and their code blocks. */
+const PLUGINS = [
+  "markdown",
+  "yaml",
+  "babel",
+  "estree",
+  "typescript",
+  "postcss",
+  "html",
+  "graphql",
+];
+
 interface BrowserPrettier {
   /** Resolves from where this Prettier was found. */
   require: NodeJS.Require;
@@ -122,12 +146,10 @@ function browserPrettier(
     // CommonJS entry, which doesn't load as a module in the browser.
     const pkgDir = path.dirname(require.resolve("prettier/package.json"));
     const standalone = path.join(pkgDir, "standalone.mjs");
-    const plugins = {
-      markdown: path.join(pkgDir, "plugins/markdown.mjs"),
-      yaml: path.join(pkgDir, "plugins/yaml.mjs"),
-      babel: path.join(pkgDir, "plugins/babel.mjs"),
-      estree: path.join(pkgDir, "plugins/estree.mjs"),
-    };
+    // Markdown's code blocks are formatted too, as `prettier` and `oxfmt` do.
+    const plugins = Object.fromEntries(
+      PLUGINS.map((name) => [name, path.join(pkgDir, `plugins/${name}.mjs`)]),
+    );
     if (![standalone, ...Object.values(plugins)].every((p) => existsSync(p)))
       return null;
     return { require, standalone, plugins };
@@ -164,7 +186,7 @@ function readIgnore(file: string): string {
 
 function moduleSource(
   prettier: BrowserPrettier,
-  ignore: string,
+  ignore: string[],
   settings: FormatSettings,
 ): string {
   const names = Object.keys(prettier.plugins);
@@ -176,8 +198,10 @@ function moduleSource(
     `export const available = true;`,
     `export const ignore = ${JSON.stringify(ignore)};`,
     `export const settings = ${JSON.stringify(settings)};`,
-    `export async function formatFile(text, options) {`,
-    `  return prettier.format(text, { ...options, plugins: [${names.join(", ")}] });`,
+    // Oxfmt's `insertFinalNewline` is not Prettier's: it is applied after.
+    `export async function formatFile(text, { insertFinalNewline, ...options }) {`,
+    `  const formatted = await prettier.format(text, { ...options, plugins: [${names.join(", ")}] });`,
+    `  return insertFinalNewline === false ? formatted.replace(/(?:\\r\\n|\\r|\\n)$/, "") : formatted;`,
     `}`,
     "",
   ].join("\n");
