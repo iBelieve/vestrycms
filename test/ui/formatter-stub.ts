@@ -2,6 +2,7 @@
 export const available = false;
 export const pathPrefix = "";
 export const ignore: string[] = [];
+export const siteIgnore: string[] = [];
 export const settings = {
   defaults: {},
   options: {},

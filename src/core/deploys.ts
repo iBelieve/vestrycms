@@ -113,14 +113,26 @@ export function deploysConfig(config: VestryConfig): DeploysConfig | null {
 
 /**
  * The status of each commit's deploy. `commits` is newest first, as the
- * branch's history lists them.
+ * branch's history lists them. For a site in a folder of a monorepo, a
+ * commit outside the folder counts only if it built the site (no build
+ * watch paths, or ones that take in shared code): its build deploys the
+ * site's commits before it. The others are another project's, and left
+ * out. `limit` caps the commits listed.
  */
 export function deployStatus(
-  commits: SourceCommit[],
-  options: { check?: string; email?: string | null; now?: number } = {},
+  sourceCommits: SourceCommit[],
+  options: {
+    check?: string;
+    email?: string | null;
+    now?: number;
+    limit?: number;
+  } = {},
 ): DeployStatus {
   const check = options.check?.trim();
   const prefixes = check ? [check] : DEFAULT_DEPLOY_CHECKS;
+  const commits = sourceCommits.filter(
+    (c) => !c.outsideFolder || deployCheck(c.checks, prefixes),
+  );
   const builds = commits.map((c) => deployCheck(c.checks, prefixes));
   if (!builds.some(Boolean)) return { available: false, reason: "no-builds" };
   const now = options.now ?? Date.now();
@@ -156,7 +168,7 @@ export function deployStatus(
   const pending = ahead.filter((c) => ON_THE_WAY.has(c.state)).length;
   return {
     available: true,
-    commits: out,
+    commits: out.slice(0, options.limit ?? out.length),
     pending,
     // A failure only stands while no newer build is on its way to replace it.
     failed: !pending && ahead[0]?.state === "failed",

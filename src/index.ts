@@ -70,7 +70,9 @@ export default function vestry(
       }) => {
         const root = fileURLToPath(astroConfig.root);
         // In a monorepo the site is a folder of its repository.
-        const site = withRepoDirectory(config, root);
+        const site = withRepoDirectory(config, root, (line) =>
+          logger.warn(line),
+        );
         if (site.repo.directory && config.repo.directory === undefined)
           logger.info(
             `Site folder in the repository: ${site.repo.directory} (set repo.directory to change it)`,

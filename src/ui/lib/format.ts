@@ -19,7 +19,12 @@ async function formatSource(text: string, filepath: string): Promise<string> {
     : filepath;
   // The ignore files cannot change while the page is open.
   ignored ??= mod.ignore.map(ignoreMatcher);
-  if (ignored.some((matches) => matches(matchedPath))) return text;
+  siteIgnored ??= mod.siteIgnore.map(ignoreMatcher);
+  if (
+    ignored.some((matches) => matches(matchedPath)) ||
+    siteIgnored.some((matches) => matches(filepath))
+  )
+    return text;
   return mod.formatFile(text, {
     ...optionsFor(matchedPath, mod.settings),
     filepath,
@@ -27,6 +32,7 @@ async function formatSource(text: string, filepath: string): Promise<string> {
 }
 
 let ignored: ((path: string) => boolean)[] | undefined;
+let siteIgnored: ((path: string) => boolean)[] | undefined;
 
 /** Formats an entry's file, keeping the body as written where formatting would change what it says. */
 export async function formatEntry(

@@ -887,6 +887,7 @@ async function deploys(
     return deployStatus(commits, {
       check: settings.check,
       email: user.email,
+      limit: DEPLOY_HISTORY,
     });
   } catch (e) {
     if (e instanceof SourceError && e.code === "checks_forbidden")

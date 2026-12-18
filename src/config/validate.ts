@@ -5,6 +5,7 @@
 import {
   isSafeRepoPath,
   isSafeSlug,
+  normalizePath,
   parsePathPattern,
   templateError,
 } from "../core/paths.js";
@@ -282,7 +283,9 @@ function checkRepoDirectory(directory: unknown) {
   if (
     typeof directory !== "string" ||
     directory.startsWith("/") ||
-    !isSafeRepoPath(directory)
+    !isSafeRepoPath(directory) ||
+    // `.` would reach GitHub as a path segment (`./src/…`), which it refuses.
+    normalizePath(directory).split("/").includes(".")
   )
     fail(
       `repo.directory must be a folder inside the repository, such as "sites/blog" (got ${JSON.stringify(directory)})`,

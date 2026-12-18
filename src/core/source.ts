@@ -81,6 +81,11 @@ export interface SourceCommit {
   url: string | null;
   author: { name: string; email: string | null };
   checks: SourceCheckRun[];
+  /**
+   * For a site in a folder of its repository: the commit changed nothing in
+   * the folder (another project's), so it counts only if it built the site.
+   */
+  outsideFolder?: boolean;
 }
 
 export interface ContentSource {
@@ -95,7 +100,9 @@ export interface ContentSource {
   commit(changes: FileChange[], options: CommitOptions): Promise<CommitInfo>;
   /**
    * The branch's latest commits, newest first, with their check runs. For
-   * the deploy status; sources without builds leave it out.
+   * the deploy status; sources without builds leave it out. A source for a
+   * site in a folder adds the latest commits that changed the folder, after
+   * the branch's, so it may return up to twice `limit`.
    */
   recentCommits?(limit: number): Promise<SourceCommit[]>;
   /**

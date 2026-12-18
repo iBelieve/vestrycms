@@ -11,6 +11,7 @@ vi.mock("virtual:vestry/formatter", () => ({
   available: true,
   pathPrefix: "sites/blog",
   ignore: ["sites/blog/drafts/\nsites/shop/"],
+  siteIgnore: ["fixtures/"],
   settings: {
     defaults: {},
     options: { printWidth: 70 },
@@ -26,6 +27,9 @@ vi.mock("virtual:vestry/formatter", () => ({
 describe("formatEntry in a monorepo", () => {
   it("matches the patterns by the path from the repository's root", async () => {
     expect(await formatEntry("a: 1\n", "drafts/x.yaml", "yaml")).toBe("a: 1\n");
+    expect(await formatEntry("a: 1\n", "fixtures/x.yaml", "yaml")).toBe(
+      "a: 1\n",
+    );
     expect(formatFile).not.toHaveBeenCalled();
     expect(await formatEntry("a: 1\n", "data/x.yaml", "yaml")).toBe("A: 1\n");
     expect(formatFile).toHaveBeenCalledWith("a: 1\n", {

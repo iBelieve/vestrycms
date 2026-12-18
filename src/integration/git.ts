@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { VestryConfig } from "../config/types.js";
 
@@ -46,16 +46,60 @@ export function pathFrom(top: string, dir: string): string {
 /**
  * The config with `repo.directory` filled in: the Astro project's folder in
  * its git checkout, for a site in a monorepo. A directory the config names
- * is kept; outside git, the site is taken to be at the repository's root.
+ * is kept. Outside git, or in a checkout of another repository (no remote
+ * names `repo.name`, as for a project copied into a folder that some other
+ * checkout holds), the site is taken to be at its repository's root, with
+ * a warning when that guess skips a folder.
  */
 export function withRepoDirectory(
   config: VestryConfig,
   root: string,
+  warn: (line: string) => void = () => {},
 ): VestryConfig {
   if (config.repo.directory !== undefined) return config;
   const top = findGitRoot(root);
   const directory = top ? pathFrom(top, root) : "";
-  return directory
-    ? { ...config, repo: { ...config.repo, directory } }
-    : config;
+  if (!top || !directory) return config;
+  if (!remoteUrls(top).some((url) => namesRepository(url, config.repo.name))) {
+    warn(
+      `The git checkout at ${top} has no remote for the repository ${config.repo.owner}/${config.repo.name}, so the site is taken to be at the repository's root. Set repo.directory if it is in a folder (such as "${directory}").`,
+    );
+    return config;
+  }
+  return { ...config, repo: { ...config.repo, directory } };
+}
+
+/**
+ * The remote URLs in a checkout's git config. `.git` is the git directory,
+ * or (in a worktree or submodule) a file that points to it; a worktree's
+ * config is in the common directory it names.
+ */
+function remoteUrls(top: string): string[] {
+  try {
+    let gitDir = path.join(top, ".git");
+    if (statSync(gitDir).isFile()) {
+      const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(
+        readFileSync(gitDir, "utf8"),
+      );
+      if (!pointer) return [];
+      gitDir = path.resolve(top, pointer[1]);
+      const common = path.join(gitDir, "commondir");
+      if (existsSync(common))
+        gitDir = path.resolve(gitDir, readFileSync(common, "utf8").trim());
+    }
+    const config = readFileSync(path.join(gitDir, "config"), "utf8");
+    return [...config.matchAll(/^\s*url\s*=\s*(.+?)\s*$/gm)].map((m) => m[1]);
+  } catch {
+    return [];
+  }
+}
+
+/** Whether a remote URL is a repository named `name` (any owner, so a fork counts). */
+function namesRepository(url: string, name: string): boolean {
+  const last = url
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "")
+    .split(/[/:]/)
+    .at(-1);
+  return last?.toLowerCase() === name.toLowerCase();
 }

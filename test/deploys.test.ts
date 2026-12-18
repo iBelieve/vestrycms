@@ -68,6 +68,32 @@ const states = (s: { commits: { state: string }[] }) =>
   s.commits.map((c) => c.state);
 
 describe("deployStatus", () => {
+  it("counts another project's commits in a monorepo only where they built the site", () => {
+    const other = (minutesAgo: number, checks: SourceCheckRun[] = []) => ({
+      ...commit(minutesAgo, checks, "Update the shop"),
+      outsideFolder: true,
+    });
+    const shared = other(5, [run("completed", "success", 4, 2)]);
+    const s = status(
+      [
+        other(3), // Built nothing for this site (watch paths).
+        shared, // Shared code: its build deployed the site's commits too.
+        commit(6, [run("completed", "cancelled", 5, 5)]), // Skipped for it.
+        other(30, [
+          run("completed", "success", 29, 28, "Workers Builds: shop"),
+        ]),
+        commit(60, [run("completed", "success", 59, 58)]),
+      ],
+      { limit: 2 },
+    );
+    expect(s.commits.map((c) => [c.title, c.state])).toEqual([
+      ["Update the shop", "live"],
+      ["Update page", "live"],
+    ]);
+    expect(s.commits[0].sha).toBe(shared.sha);
+    expect(s.pending).toBe(0);
+  });
+
   it("marks the deployed commit and everything before it live", () => {
     const s = status([
       commit(5, [run("completed", "success", 4, 2)]),
@@ -361,7 +387,7 @@ describe("GitHubSource.recentCommits", () => {
     expect(queries).toHaveLength(1);
   });
 
-  it("reads only the commits that changed the site's folder", async () => {
+  it("asks for the commits that changed the site's folder", async () => {
     graphql = {
       status: 200,
       body: {
@@ -390,6 +416,44 @@ describe("GitHubSource.recentCommits", () => {
       limit: 10,
       path: "sites/blog",
     });
+  });
+
+  it("marks the branch's commits that left the folder alone, then adds its older ones", async () => {
+    const node = (oid: string) => ({ ...historyNode, oid });
+    graphql = {
+      status: 200,
+      body: {
+        data: {
+          repository: {
+            ref: {
+              target: {
+                history: { nodes: [node("b"), node("a")] },
+                site: { nodes: [node("a"), node("old")] },
+              },
+            },
+          },
+        },
+      },
+    };
+    queries.length = 0;
+    const src = new GitHubSource({
+      owner: "o",
+      repo: "r",
+      branch: "main",
+      directory: "sites/blog",
+      token: "tok",
+      apiBase: `http://127.0.0.1:${port}/api/v3`,
+      cache: new MemoryCache(),
+    });
+    const commits = await src.recentCommits(2);
+    expect(commits.map((c) => [c.sha, c.outsideFolder ?? false])).toEqual([
+      ["b", true],
+      ["a", false],
+      ["old", false],
+    ]);
+    expect((queries[0] as unknown as { query: string }).query).toContain(
+      "site: history(first: $limit, path: $path)",
+    );
   });
 
   it("asks again after a few seconds, whatever the cache keeps", async () => {

@@ -28,7 +28,15 @@ describe("validateConfig", () => {
       ({ repo: { ...repo, directory } }) as unknown as VestryConfig;
     for (const ok of [undefined, "", "sites/blog", "sites/blog/", "web"])
       expect(() => validateConfig(at(ok))).not.toThrow();
-    for (const bad of ["/sites/blog", "../blog", "sites/../x", ".git", 3])
+    for (const bad of [
+      "/sites/blog",
+      "../blog",
+      "sites/../x",
+      ".git",
+      ".",
+      "sites/./blog",
+      3,
+    ])
       expect(() => validateConfig(at(bad))).toThrow(
         /repo.directory must be a folder inside the repository/,
       );

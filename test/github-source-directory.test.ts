@@ -86,6 +86,8 @@ const server = createServer(async (req, res) => {
     return json(201, { sha: s, html_url: `http://x/commit/${s}` });
   }
   if (req.method === "PATCH" && p === "/git/refs/heads/main") {
+    if (commits.get(body.sha)!.parents[0] !== head)
+      return json(422, { message: "Update is not a fast forward" });
     head = body.sha;
     return json(200, { object: { sha: head } });
   }
@@ -94,6 +96,18 @@ const server = createServer(async (req, res) => {
 await new Promise<void>((r) => server.listen(0, r));
 afterAll(() => void server.close());
 const port = (server.address() as { port: number }).port;
+
+/** Someone else's push, straight to the fake repository. */
+function push(path: string, text: string) {
+  const tree = sha("t");
+  trees.set(tree, [
+    ...trees.get(commits.get(head)!.tree)!.filter((e) => e.path !== path),
+    { path, ...blob(text) },
+  ]);
+  const commit = sha("c");
+  commits.set(commit, { tree, parents: [head] });
+  head = commit;
+}
 
 const cache = new MemoryCache();
 const source = (directory?: string) =>
@@ -167,6 +181,36 @@ describe("GitHubSource in a folder of the repository", () => {
       message: "Start",
     });
     expect((await fresh.list("")).map((e) => e.path)).toEqual(["index.md"]);
+  });
+
+  it("saves on top of another project's push, which left its files alone", async () => {
+    await blog.head();
+    push("sites/shop/src/content/posts/a.md", "# Shop A, again\n");
+    const other = head;
+    // The blog's cached head is from before the push.
+    const { sha: saved } = await blog.commit(
+      [{ path: "src/content/posts/a.md", content: "# Blog A, again\n" }],
+      { message: "Edit A" },
+    );
+    expect(head).toBe(saved);
+    expect(commits.get(saved)!.parents).toEqual([other]);
+    const root = trees.get(commits.get(saved)!.tree)!;
+    const text = (p: string) =>
+      toText(blobs.get(root.find((e) => e.path === p)!.sha!)!);
+    expect(text("sites/shop/src/content/posts/a.md")).toBe("# Shop A, again\n");
+    expect(text("sites/blog/src/content/posts/a.md")).toBe("# Blog A, again\n");
+  });
+
+  it("reports a conflict when the push changed a file it saves", async () => {
+    await blog.head();
+    push("sites/blog/src/content/posts/a.md", "# Someone else's A\n");
+    const other = head;
+    await expect(
+      blog.commit([{ path: "src/content/posts/a.md", content: "# Mine\n" }], {
+        message: "Edit A",
+      }),
+    ).rejects.toMatchObject({ code: "conflict" });
+    expect(head).toBe(other);
   });
 
   it("says which folder it edits, and links to it", () => {

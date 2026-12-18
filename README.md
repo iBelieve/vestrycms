@@ -129,17 +129,25 @@ repo: { owner: "me", name: "websites", directory: "sites/blog" },
 where the Astro project sits in its git checkout when it builds (the build
 logs `Site folder in the repository: sites/blog`), as it does in a build
 that clones the repository, such as Workers Builds with a root directory.
-Name it when the build has no git checkout, and set it to `""` for a site
-at the repository's root whose Astro project is in a subfolder of it.
+It only does so in a checkout with a remote named like `repo.name` (any
+owner, so a fork counts), so a project copied into a folder that some other
+checkout holds is taken to be at its repository's root, with a warning.
+Name the folder when the build has no git checkout, and set it to `""` for
+a site at the repository's root whose Astro project is in a subfolder.
 
 On GitHub, the panel reads only the site's folder (one request for its
-tree, so the rest of the repository's size doesn't matter), and the build
-status lists only the commits that changed it, so another site's commits and
-builds don't show. Give `deploys.check` the site's Worker
-(`Workers Builds: blog`) when several Workers build from the repository.
-In `astro dev` the panel edits the project folder as usual. Saves are
-[formatted](#formatting) as the repository formats them, when its formatter
-is set up at the top rather than in the site's folder.
+tree, so the rest of the repository's size doesn't matter). When another
+project pushes to the branch while an editor saves, the save goes on top of
+that push if it left the files being saved alone; only a push that changed
+one of them is a conflict. The [build status](#build-status) shows the
+commits that changed the site's folder, and other commits only where they
+built the site (a build without watch paths, or watching shared code),
+since their builds deploy the site too. Give `deploys.check` the site's
+Worker (`Workers Builds: blog`) when several Workers build from the
+repository, so another site's builds don't count. In `astro dev` the panel
+edits the project folder as usual. Saves are [formatted](#formatting) as
+the repository formats them, when its formatter is set up at the top
+rather than in the site's folder.
 
 ### Sign-in and users
 
@@ -540,11 +548,13 @@ its commits pass the project's format check. It finds the formatter itself:
 
 In a [monorepo](#a-site-in-a-monorepo) the formatter is often set up once,
 at the top. Vestry looks from the site's folder up to the top of its git
-checkout for the nearest folder with a formatter config, else the nearest
-whose `package.json` lists `oxfmt` or `prettier`, and takes that as where
-the formatter runs: its config, `.prettierignore` and `.editorconfig` are
-read there, and their patterns match a site's file by its path from there
-(`sites/blog/src/content/…`). Outside git, only the project's root counts.
+checkout: the formatter is the one the nearest folder sets up (by the rules
+above), and it runs from the nearest folder with its config, else the
+nearest whose `package.json` lists it. Its config, `.prettierignore` and
+`.editorconfig` are read there, and their patterns match a site's file by
+its path from there (`sites/blog/src/content/…`). The site's own
+`.prettierignore`, if it has one, is honoured too, by the site's paths.
+Outside git, only the project's root counts.
 
 Oxfmt formats JavaScript and TypeScript itself, but Markdown, MDX, YAML and
 the rest of what Vestry saves with the Prettier it bundles, given the
