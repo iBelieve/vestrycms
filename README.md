@@ -114,6 +114,33 @@ them even before the GitHub App is set up. The sign-in page's heading is the
 logo alone, since a logo usually carries the name; `signIn: { showName: true }`
 adds the name under it. Without a logo, the page shows the name.
 
+### A site in a monorepo
+
+A repository can hold several sites (or a site beside other projects),
+each an Astro project in its own folder, such as `sites/blog`. Every path in
+the config (collections, assets, the logo) stays relative to the site's
+folder, and Vestry reads and commits only inside it:
+
+```ts
+repo: { owner: "me", name: "websites", directory: "sites/blog" },
+```
+
+`repo.directory` can usually be left out: the integration works it out from
+where the Astro project sits in its git checkout when it builds (the build
+logs `Site folder in the repository: sites/blog`), as it does in a build
+that clones the repository, such as Workers Builds with a root directory.
+Name it when the build has no git checkout, and set it to `""` for a site
+at the repository's root whose Astro project is in a subfolder of it.
+
+On GitHub, the panel reads only the site's folder (one request for its
+tree, so the rest of the repository's size doesn't matter), and the build
+status lists only the commits that changed it, so another site's commits and
+builds don't show. Give `deploys.check` the site's Worker
+(`Workers Builds: blog`) when several Workers build from the repository.
+In `astro dev` the panel edits the project folder as usual. Saves are
+[formatted](#formatting) as the repository formats them, when its formatter
+is set up at the top rather than in the site's folder.
+
 ### Sign-in and users
 
 Sign-in runs on [Better Auth](https://www.better-auth.com) with its email OTP
@@ -510,6 +537,14 @@ its commits pass the project's format check. It finds the formatter itself:
 
 `format: "oxfmt"` or `format: "prettier"` names the formatter instead, and
 `format: false` saves every file exactly as the editor serializes it.
+
+In a [monorepo](#a-site-in-a-monorepo) the formatter is often set up once,
+at the top. Vestry looks from the site's folder up to the top of its git
+checkout for the nearest folder with a formatter config, else the nearest
+whose `package.json` lists `oxfmt` or `prettier`, and takes that as where
+the formatter runs: its config, `.prettierignore` and `.editorconfig` are
+read there, and their patterns match a site's file by its path from there
+(`sites/blog/src/content/…`). Outside git, only the project's root counts.
 
 Oxfmt formats JavaScript and TypeScript itself, but Markdown, MDX, YAML and
 the rest of what Vestry saves with the Prettier it bundles, given the
@@ -965,6 +1000,9 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
 - `test/shared-database.test.ts`: `auth.tablePrefix` keeping sites apart in one
   database (`node:sqlite`, real migrations).
 - `test/github-source.test.ts`: commit sequencing against a fake Git Data API.
+- `test/github-source-directory.test.ts`: a site in a folder of its
+  repository (`repo.directory`): reads by the folder's tree and commits
+  into it.
 - `test/github-app.test.ts`: GitHub App JWT and installation token cache.
 - `test/google-analytics.test.ts`: the Google Analytics provider against a fake
   Google (`test/google-fake.ts`: the token endpoint checks the service
@@ -997,8 +1035,9 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
 - `test/format.test.ts`: saving keeps the body as written where Prettier
   would change the document.
 - `test/oxfmt.test.ts`: reading Oxfmt's config and `.editorconfig`, and, for
-  a few projects, the `oxfmt` CLI's output against Vestry's own for every
-  file (the MDX fixtures, Markdown, YAML and JSON).
+  a few projects (one a site in a monorepo formatted from its root), the
+  `oxfmt` CLI's output against Vestry's own for every file (the MDX
+  fixtures, Markdown, YAML and JSON).
 - `test/paths.test.ts`: template placeholders and filters, and the config
   errors for them.
 - `test/service.test.ts`: `ContentService` on the local source in a

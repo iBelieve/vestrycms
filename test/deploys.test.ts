@@ -361,6 +361,37 @@ describe("GitHubSource.recentCommits", () => {
     expect(queries).toHaveLength(1);
   });
 
+  it("reads only the commits that changed the site's folder", async () => {
+    graphql = {
+      status: 200,
+      body: {
+        data: {
+          repository: {
+            ref: { target: { history: { nodes: [historyNode] } } },
+          },
+        },
+      },
+    };
+    queries.length = 0;
+    const src = new GitHubSource({
+      owner: "o",
+      repo: "r",
+      branch: "main",
+      directory: "sites/blog/",
+      token: "tok",
+      apiBase: `http://127.0.0.1:${port}/api/v3`,
+      cache: new MemoryCache(),
+    });
+    expect(await src.recentCommits(10)).toHaveLength(1);
+    expect(queries[0].variables).toEqual({
+      owner: "o",
+      name: "r",
+      ref: "refs/heads/main",
+      limit: 10,
+      path: "sites/blog",
+    });
+  });
+
   it("asks again after a few seconds, whatever the cache keeps", async () => {
     graphql = {
       status: 200,

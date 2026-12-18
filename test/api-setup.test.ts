@@ -177,6 +177,30 @@ describe("the content source", () => {
     expect(data.setupError).toBeUndefined();
   });
 
+  it("names the site's folder in a monorepo", async () => {
+    const env: Record<string, string> = {
+      VESTRY_GITHUB_APP_ID: "1",
+      VESTRY_GITHUB_INSTALLATION_ID: "2",
+      VESTRY_GITHUB_PRIVATE_KEY: "key",
+    };
+    for (const read of [(key: string) => env[key], () => undefined]) {
+      const instance = api({
+        auth: signIn,
+        env: read,
+        config: {
+          ...config,
+          repo: { ...config.repo, directory: "sites/my blog" },
+        },
+      });
+      const { data } = await get<Config>(instance, "/config");
+      expect(data.source).toEqual({
+        label: "o/r/sites/my blog@main",
+        branch: "main",
+        url: "https://github.com/o/r/tree/main/sites/my%20blog",
+      });
+    }
+  });
+
   it("names the missing variables, and the repository from the config", async () => {
     const instance = api({
       auth: signIn,
@@ -187,7 +211,7 @@ describe("the content source", () => {
       "Missing environment variables: VESTRY_GITHUB_INSTALLATION_ID, VESTRY_GITHUB_PRIVATE_KEY",
     );
     expect(data.source).toEqual({
-      label: "o/r",
+      label: "o/r@main",
       branch: "main",
       url: "https://github.com/o/r",
     });

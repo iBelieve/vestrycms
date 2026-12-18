@@ -11,7 +11,10 @@
  */
 
 export interface TreeEntry {
-  /** Repository-relative path, posix separators. */
+  /**
+   * Path from the site's root, posix separators: the repository's root, or
+   * the site's folder in a monorepo.
+   */
   path: string;
   /** Git blob SHA (or a content hash for sources without git). */
   sha: string;

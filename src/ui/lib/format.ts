@@ -13,11 +13,15 @@ import { keepDocument } from "../../mdx/index.js";
 async function formatSource(text: string, filepath: string): Promise<string> {
   const mod = await import("virtual:vestry/formatter");
   if (!mod.available) return text;
+  // The patterns match the path from where the formatter runs.
+  const matchedPath = mod.pathPrefix
+    ? `${mod.pathPrefix}/${filepath}`
+    : filepath;
   // The ignore files cannot change while the page is open.
   ignored ??= mod.ignore.map(ignoreMatcher);
-  if (ignored.some((matches) => matches(filepath))) return text;
+  if (ignored.some((matches) => matches(matchedPath))) return text;
   return mod.formatFile(text, {
-    ...optionsFor(filepath, mod.settings),
+    ...optionsFor(matchedPath, mod.settings),
     filepath,
   });
 }

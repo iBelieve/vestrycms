@@ -22,6 +22,13 @@ export interface GitHubSourceOptions {
   repo: string;
   /** Branch to read from and commit to. Resolved to the default branch when omitted. */
   branch?: string;
+  /**
+   * The site's folder in the repository (`sites/blog`), for a repository
+   * that holds several projects. Paths given to and returned by the source
+   * are relative to it, and only its files are read. Empty or omitted: the
+   * repository root.
+   */
+  directory?: string;
   /** A token with contents read/write access, or a provider that mints one (e.g. a GitHub App installation token). */
   token: string | TokenProvider | (() => Promise<string>);
   cache?: Cache;
@@ -64,6 +71,8 @@ interface CachedHead {
  */
 export class GitHubSource implements ContentSource {
   #branch?: string;
+  /** The site's folder in the repository, normalised; `""` for the root. */
+  #directory: string;
   #cache: Cache;
   #headTtl: number;
   #apiBase: string;
@@ -76,6 +85,7 @@ export class GitHubSource implements ContentSource {
 
   constructor(private opts: GitHubSourceOptions) {
     this.#branch = opts.branch;
+    this.#directory = normalizePath(opts.directory ?? "");
     this.#cache = opts.cache ?? sharedMemoryCache();
     this.#headTtl = opts.headTtl ?? 20;
     this.#apiBase = (opts.apiBase ?? "https://api.github.com").replace(
@@ -85,12 +95,18 @@ export class GitHubSource implements ContentSource {
   }
 
   info(): SourceInfo {
-    return {
-      kind: "github",
-      label: `${this.opts.owner}/${this.opts.repo}${this.#branch ? `@${this.#branch}` : ""}`,
+    return githubSourceInfo({
+      owner: this.opts.owner,
+      repo: this.opts.repo,
       branch: this.#branch,
-      url: `https://github.com/${this.opts.owner}/${this.opts.repo}`,
-    };
+      directory: this.#directory,
+    });
+  }
+
+  /** A site-relative path as a repository path. */
+  #inRepo(p: string): string {
+    const n = normalizePath(p);
+    return this.#directory ? `${this.#directory}/${n}` : n;
   }
 
   get repoPath(): string {
@@ -251,14 +267,30 @@ export class GitHubSource implements ContentSource {
     return this.#shared(`tree:${commitSha}`, () => this.#loadTree(commitSha));
   }
 
-  /** The files at a commit, read in one request by the commit's SHA. */
+  /**
+   * The site's files at a commit, read in one request by the commit's SHA
+   * (with the site's folder, `<sha>:<folder>`, which GitHub resolves to
+   * that folder's tree). Paths are relative to the folder.
+   */
   async #loadTree(commitSha: string): Promise<TreeEntry[]> {
-    const key = `gh:${this.repoPath}:commit-tree:${commitSha}`;
+    const dir = this.#directory;
+    const key = `gh:${this.repoPath}:commit-tree:${commitSha}${dir ? `:${dir}` : ""}`;
     const cached = await this.#cache.get<TreeEntry[]>(key);
     if (cached) return cached;
-    const { data } = await this.#request<GitTree>(
-      `/repos/${this.repoPath}/git/trees/${commitSha}?recursive=1`,
-    );
+    const treeish = dir
+      ? `${commitSha}:${dir.split("/").map(encodeURIComponent).join("/")}`
+      : commitSha;
+    let data: GitTree;
+    try {
+      ({ data } = await this.#request<GitTree>(
+        `/repos/${this.repoPath}/git/trees/${treeish}?recursive=1`,
+      ));
+    } catch (e) {
+      // The commit exists (it is the branch head), so the folder doesn't
+      // yet: the site has no files.
+      if (dir && e instanceof SourceError && e.status === 404) return [];
+      throw e;
+    }
     if (data.truncated) {
       throw new SourceError(
         "Repository tree is too large for the GitHub API to return in one request",
@@ -335,7 +367,7 @@ export class GitHubSource implements ContentSource {
       }
       if ("delete" in change) {
         tree.push({
-          path: normalizePath(change.path),
+          path: this.#inRepo(change.path),
           mode: "100644",
           type: "blob",
           sha: null,
@@ -358,7 +390,7 @@ export class GitHubSource implements ContentSource {
         base64Encode(bytes),
       );
       tree.push({
-        path: normalizePath(change.path),
+        path: this.#inRepo(change.path),
         mode: "100644",
         type: "blob",
         sha: blob.sha,
@@ -434,12 +466,14 @@ export class GitHubSource implements ContentSource {
   }
 
   #commitsKey(branch: string) {
-    return `gh:${this.repoPath}:recent:${branch}`;
+    const dir = this.#directory;
+    return `gh:${this.repoPath}:recent:${branch}${dir ? `:${dir}` : ""}`;
   }
 
   /**
    * The branch's latest commits with their check runs, in one GraphQL
-   * request. Cached for a few seconds, so several editors polling share it;
+   * request. With a `directory`, only the commits that changed the site's
+   * folder: the others are other projects' (and their builds). Cached for a few seconds, so several editors polling share it;
    * a commit of ours clears it. Reading check runs needs the app's Checks
    * permission: without it this throws a 403 `checks_forbidden`.
    */
@@ -470,6 +504,7 @@ export class GitHubSource implements ContentSource {
             name: this.opts.repo,
             ref: `refs/heads/${branch}`,
             limit,
+            ...(this.#directory && { path: this.#directory }),
           },
         }),
       },
@@ -482,6 +517,33 @@ export class GitHubSource implements ContentSource {
     );
     return commits;
   }
+}
+
+/**
+ * How a GitHub source describes itself: `owner/repo`, the site's folder
+ * after it, and the branch once known; the link opens the folder.
+ */
+export function githubSourceInfo({
+  owner,
+  repo,
+  branch,
+  directory,
+}: {
+  owner: string;
+  repo: string;
+  branch?: string;
+  directory?: string;
+}): SourceInfo {
+  const dir = normalizePath(directory ?? "");
+  const url = `https://github.com/${owner}/${repo}`;
+  return {
+    kind: "github",
+    label: `${owner}/${repo}${dir ? `/${dir}` : ""}${branch ? `@${branch}` : ""}`,
+    branch,
+    url: dir
+      ? `${url}/tree/${encodeURIComponent(branch ?? "HEAD")}/${dir.split("/").map(encodeURIComponent).join("/")}`
+      : url,
+  };
 }
 
 /** Appends a `Co-authored-by` trailer, which GitHub shows as a second author. */
@@ -589,12 +651,12 @@ function settleWithin<T>(
 /** How long (seconds) recent commits and their check runs are reused. */
 const RECENT_COMMITS_TTL = 5;
 
-const RECENT_COMMITS_QUERY = `query($owner: String!, $name: String!, $ref: String!, $limit: Int!) {
+const RECENT_COMMITS_QUERY = `query($owner: String!, $name: String!, $ref: String!, $limit: Int!, $path: String) {
   repository(owner: $owner, name: $name) {
     ref(qualifiedName: $ref) {
       target {
         ... on Commit {
-          history(first: $limit) {
+          history(first: $limit, path: $path) {
             nodes {
               oid
               messageHeadline

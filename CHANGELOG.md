@@ -16,6 +16,15 @@ while Vestry is below 1.0, a minor version may change behaviour.
   YAML and JSON (and applies `insertFinalNewline` itself). Files matching
   its `ignorePatterns` or `.prettierignore` are saved as written.
   `format: "oxfmt"` or `format: "prettier"` names the formatter.
+- **Sites in a monorepo.** A site can live in a folder of its repository
+  (`repo.directory`, e.g. `sites/blog`), with every config path still
+  relative to the site's folder. The integration works the folder out from
+  the git checkout at build time, so it can usually be left out. On GitHub
+  Vestry reads only the folder's tree and commits into it, and the build
+  status shows only the commits that changed the folder. A formatter set up
+  at the top of the repository (its config, `.prettierignore` and
+  `.editorconfig`) is found and applied to the site's files by their path
+  from there.
 
 ### Changed
 
