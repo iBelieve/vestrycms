@@ -415,10 +415,13 @@ describe("GitHubSource.commit", () => {
   });
 
   it("reports a non-fast-forward ref update as a conflict", async () => {
-    // Someone else pushed: the cached head is now stale.
+    // Someone else pushed, changing a file we write: the cached head is now
+    // stale, and the file isn't what the save was based on.
     head = baseCommit;
     await expect(
-      src.commit([{ path: "a.txt", content: "x" }], { message: "stale" }),
+      src.commit([{ path: "src/content/sermons/new.mdx", content: "x" }], {
+        message: "stale",
+      }),
     ).rejects.toMatchObject({ code: "conflict" });
   });
 

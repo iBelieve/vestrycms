@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { VestryConfig } from "../config/types.js";
 import type { FormatSettings } from "../core/format-options.js";
+import { findGitRoot, foldersUpTo, pathFrom } from "./git.js";
 import { findOxfmtConfig, oxfmtSettings } from "./oxfmt.js";
 
 type Formatter = "prettier" | "oxfmt";
@@ -20,6 +21,11 @@ type Formatter = "prettier" | "oxfmt";
  * (see `oxfmt.ts`). The files the formatter is told to leave alone
  * (`.prettierignore`, and Oxfmt's `ignorePatterns`) are saved as written.
  *
+ * In a monorepo the formatter may be set up for the whole repository: its
+ * config, ignore file and `.editorconfig` are read where it runs from (see
+ * `formatSetup`), and their patterns match the site's files by their path
+ * from there (`pathPrefix`).
+ *
  * `format: false`, and an Oxfmt config Vestry cannot read, give the no-op
  * module.
  */
@@ -27,14 +33,20 @@ export async function formatterModule(
   root: string,
   format: VestryConfig["format"] = true,
 ): Promise<string> {
-  const formatter = detectFormatter(root, format);
-  const prettier = formatter && browserPrettier(root, formatter);
-  if (!prettier) return NONE;
-  const prettierIgnore = readIgnore(path.join(root, ".prettierignore"));
+  const setup = formatSetup(root, format);
+  const prettier = setup && browserPrettier(root, setup.formatter);
+  if (!setup || !prettier) return NONE;
+  const { formatter, home } = setup;
+  const pathPrefix = pathFrom(home, root);
+  const prettierIgnore = readIgnore(path.join(home, ".prettierignore"));
+  // The project's own ignore file, if the formatter runs from above it:
+  // its files stay as written when the formatter runs from the project too.
+  const siteIgnore =
+    home === root ? [] : [readIgnore(path.join(root, ".prettierignore"))];
   if (formatter === "oxfmt") {
     let oxfmt: Awaited<ReturnType<typeof oxfmtSettings>>;
     try {
-      oxfmt = await oxfmtSettings(root);
+      oxfmt = await oxfmtSettings(home);
     } catch (error) {
       // Formatting with options Oxfmt wouldn't use is worse than not at all.
       console.warn(
@@ -45,40 +57,89 @@ export async function formatterModule(
     }
     // Each is a source of its own: a `!` in one doesn't undo the other.
     const ignore = [prettierIgnore, oxfmt.ignorePatterns.join("\n")];
-    return moduleSource(prettier, ignore.filter(Boolean), oxfmt.settings);
+    return moduleSource(prettier, {
+      ignore: ignore.filter(Boolean),
+      siteIgnore: siteIgnore.filter(Boolean),
+      settings: oxfmt.settings,
+      pathPrefix,
+    });
   }
-  return moduleSource(prettier, [prettierIgnore].filter(Boolean), {
-    defaults: {},
-    options: await prettierConfig(root, prettier.require),
-    overrides: [],
-    editorconfig: [],
+  return moduleSource(prettier, {
+    ignore: [prettierIgnore].filter(Boolean),
+    siteIgnore: siteIgnore.filter(Boolean),
+    settings: {
+      defaults: {},
+      options: await prettierConfig(root, prettier.require),
+      overrides: [],
+      editorconfig: [],
+    },
+    pathPrefix,
   });
 }
 
-const NONE = `export const available = false;\nexport const ignore = [];\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
+const NONE = `export const available = false;\nexport const pathPrefix = "";\nexport const ignore = [];\nexport const siteIgnore = [];\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
 
 /**
  * Which formatter the project uses: Oxfmt if it has an Oxfmt config or lists
  * `oxfmt` in its `package.json`, else Prettier if it has a Prettier config or
  * lists `prettier`. A Prettier that is only there for another package (as
  * Vestry's own is) doesn't count. `format: "prettier"` or `"oxfmt"` names it
- * instead.
+ * instead. See `formatSetup` for a project in a monorepo.
  */
 export function detectFormatter(
   root: string,
   format: VestryConfig["format"],
 ): Formatter | null {
+  return formatSetup(root, format)?.formatter ?? null;
+}
+
+/**
+ * The project's formatter and the folder it runs from. In a monorepo
+ * either may be set up above the project, so both are looked for from the
+ * project's root up to its git checkout's (outside git, only in the
+ * project's root): the formatter is the one the nearest folder sets up
+ * (as `detectFormatter` reads a folder), and it runs from the nearest
+ * folder with its config, else the nearest whose `package.json` lists
+ * it, else the project's root.
+ */
+export function formatSetup(
+  root: string,
+  format: VestryConfig["format"],
+): { formatter: Formatter; home: string } | null {
   if (format === false) return null;
-  if (format === "prettier" || format === "oxfmt") return format;
-  const pkg = readPackage(root);
-  const dependencies = new Set([
+  const folders = foldersUpTo(root, findGitRoot(root));
+  const formatter =
+    format === "prettier" || format === "oxfmt"
+      ? format
+      : folders.map(formatterIn).find((found) => found !== null);
+  if (!formatter) return null;
+  const configured =
+    formatter === "oxfmt"
+      ? (dir: string) => findOxfmtConfig(dir) !== null
+      : (dir: string) =>
+          hasPrettierConfig(dir) || readPackage(dir).prettier !== undefined;
+  const home =
+    folders.find(configured) ??
+    folders.find((dir) => dependenciesOf(readPackage(dir)).has(formatter)) ??
+    root;
+  return { formatter, home };
+}
+
+/** The formatter one folder sets up (see `detectFormatter`), if any. */
+function formatterIn(dir: string): Formatter | null {
+  const pkg = readPackage(dir);
+  const dependencies = dependenciesOf(pkg);
+  if (findOxfmtConfig(dir) || dependencies.has("oxfmt")) return "oxfmt";
+  if (dependencies.has("prettier") || pkg.prettier || hasPrettierConfig(dir))
+    return "prettier";
+  return null;
+}
+
+function dependenciesOf(pkg: PackageJson): Set<string> {
+  return new Set([
     ...Object.keys(pkg.dependencies ?? {}),
     ...Object.keys(pkg.devDependencies ?? {}),
   ]);
-  if (findOxfmtConfig(root) || dependencies.has("oxfmt")) return "oxfmt";
-  if (dependencies.has("prettier") || pkg.prettier || hasPrettierConfig(root))
-    return "prettier";
-  return null;
 }
 
 interface PackageJson {
@@ -186,8 +247,17 @@ function readIgnore(file: string): string {
 
 function moduleSource(
   prettier: BrowserPrettier,
-  ignore: string[],
-  settings: FormatSettings,
+  {
+    ignore,
+    siteIgnore,
+    settings,
+    pathPrefix,
+  }: {
+    ignore: string[];
+    siteIgnore: string[];
+    settings: FormatSettings;
+    pathPrefix: string;
+  },
 ): string {
   const names = Object.keys(prettier.plugins);
   return [
@@ -196,7 +266,9 @@ function moduleSource(
       ([name, p]) => `import * as ${name} from ${JSON.stringify(p)};`,
     ),
     `export const available = true;`,
+    `export const pathPrefix = ${JSON.stringify(pathPrefix)};`,
     `export const ignore = ${JSON.stringify(ignore)};`,
+    `export const siteIgnore = ${JSON.stringify(siteIgnore)};`,
     `export const settings = ${JSON.stringify(settings)};`,
     // Oxfmt's `insertFinalNewline` is not Prettier's: it is applied after.
     `export async function formatFile(text, { insertFinalNewline, ...options }) {`,

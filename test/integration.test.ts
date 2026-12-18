@@ -28,8 +28,14 @@ import { buildIndex } from "../src/integration/build-index.js";
 import { nodeToFetchHandler } from "../src/integration/dev-middleware.js";
 import {
   detectFormatter,
+  formatSetup,
   formatterModule,
 } from "../src/integration/formatter.js";
+import {
+  findGitRoot,
+  foldersUpTo,
+  withRepoDirectory,
+} from "../src/integration/git.js";
 import { logoModule } from "../src/integration/logo.js";
 
 const config = defineConfig({
@@ -211,7 +217,7 @@ describe("buildIndex", () => {
 });
 
 describe("formatterModule", () => {
-  const noop = `export const available = false;\nexport const ignore = [];\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
+  const noop = `export const available = false;\nexport const pathPrefix = "";\nexport const ignore = [];\nexport const siteIgnore = [];\nexport const settings = { defaults: {}, options: {}, overrides: [], editorconfig: [] };\nexport async function formatFile(text) { return text; }\n`;
 
   /** A project folder holding `files`. */
   async function project(files: Record<string, string>): Promise<string> {
@@ -331,6 +337,94 @@ describe("formatterModule", () => {
     }
   });
 
+  describe("in a monorepo", () => {
+    let repo: string;
+    let site: string;
+    beforeEach(async () => {
+      repo = await project({ ".git/HEAD": "ref: refs/heads/main\n" });
+      site = path.join(repo, "sites/blog");
+      await mkdir(site, { recursive: true });
+    });
+    afterEach(() => rm(repo, { recursive: true, force: true }));
+
+    const add = async (files: Record<string, string>) => {
+      for (const [name, text] of Object.entries(files)) {
+        await mkdir(path.dirname(path.join(repo, name)), { recursive: true });
+        await writeFile(path.join(repo, name), text);
+      }
+    };
+
+    const setup = () => formatSetup(site, true);
+
+    it("takes the nearest folder's formatter, run from the nearest folder with its config", async () => {
+      expect(setup()).toBeNull();
+      await add({ "package.json": '{ "devDependencies": { "oxfmt": "1" } }' });
+      expect(setup()).toEqual({ formatter: "oxfmt", home: repo });
+      // The site's own package, run from there until a config is found.
+      await add({
+        "sites/blog/package.json": '{ "devDependencies": { "oxfmt": "1" } }',
+      });
+      expect(setup()).toEqual({ formatter: "oxfmt", home: site });
+      await add({ ".oxfmtrc.json": "{}" });
+      expect(setup()).toEqual({ formatter: "oxfmt", home: repo });
+      // Another formatter's config above doesn't change the site's.
+      await add({ "sites/.prettierrc": "{}" });
+      expect(setup()).toEqual({ formatter: "oxfmt", home: repo });
+      expect(formatSetup(site, "prettier")).toEqual({
+        formatter: "prettier",
+        home: path.join(repo, "sites"),
+      });
+      await add({
+        "sites/blog/package.json": '{ "devDependencies": { "prettier": "3" } }',
+      });
+      expect(setup()).toEqual({
+        formatter: "prettier",
+        home: path.join(repo, "sites"),
+      });
+      expect(detectFormatter(site, true)).toBe("prettier");
+      expect(formatSetup(site, false)).toBeNull();
+    });
+
+    it("looks no higher than the git checkout", async () => {
+      await add({ "sites/.git": "gitdir: elsewhere\n", ".oxfmtrc.json": "{}" });
+      expect(findGitRoot(site)).toBe(path.join(repo, "sites"));
+      expect(setup()).toBeNull();
+      expect(formatSetup(site, "oxfmt")).toEqual({
+        formatter: "oxfmt",
+        home: site,
+      });
+    });
+
+    it("keeps the site's own ignore file, by the site's paths", async () => {
+      await add({
+        ".oxfmtrc.json": "{}",
+        "sites/blog/.prettierignore": "fixtures/\n",
+      });
+      const source = await formatterModule(site);
+      expect(source).toContain("export const ignore = [];");
+      expect(source).toContain('export const siteIgnore = ["fixtures/\\n"];');
+    });
+
+    it("matches the repository's patterns by the site's path from its root", async () => {
+      await add({
+        ".oxfmtrc.json":
+          '{ "printWidth": 70, "ignorePatterns": ["sites/blog/drafts/"] }',
+        ".prettierignore": "vendor/\n",
+        ".editorconfig": "[*.md]\nindent_size = 4\n",
+      });
+      const source = await formatterModule(site);
+      expect(source).toContain('export const pathPrefix = "sites/blog";');
+      expect(source).toContain(
+        `export const ignore = ${JSON.stringify(["vendor/\n", "sites/blog/drafts/"])};`,
+      );
+      expect(source).toContain("export const siteIgnore = [];");
+      expect(settingsOf(source)).toMatchObject({
+        options: { printWidth: 70 },
+        editorconfig: [{ files: ["*.md"], properties: { indent_size: "4" } }],
+      });
+    });
+  });
+
   it("reads an oxfmt.config.ts", async () => {
     const dir = await project({
       "oxfmt.config.ts":
@@ -437,6 +531,7 @@ describe("the integration", () => {
     command: "dev" | "build",
     options: Parameters<typeof vestry>[1] = {},
     siteConfig = config,
+    projectRoot = root,
   ) {
     const integration = vestry(siteConfig, options);
     const registered = {
@@ -448,7 +543,7 @@ describe("the integration", () => {
     };
     (integration.hooks["astro:config:setup"] as Hook)({
       command,
-      config: { root: pathToFileURL(`${root}/`) },
+      config: { root: pathToFileURL(`${projectRoot}/`) },
       injectRoute: (route: { pattern: string; entrypoint: string }) =>
         registered.routes.push(route),
       updateConfig: (update: {
@@ -458,7 +553,10 @@ describe("the integration", () => {
         registered.optimizeDeps.push(...update.vite.optimizeDeps.include);
       },
       addWatchFile: (file: string) => registered.watched.push(file),
-      logger: { info: (line: string) => registered.logs.push(line) },
+      logger: {
+        info: (line: string) => registered.logs.push(line),
+        warn: (line: string) => registered.logs.push(`warn: ${line}`),
+      },
     });
     return { ...registered, plugin: registered.plugins[0] };
   }
@@ -581,5 +679,107 @@ describe("the integration", () => {
     expect(() => vestry({ ...config, repo: { owner: "", name: "" } })).toThrow(
       /repo/,
     );
+  });
+
+  describe("for a site in a folder of its repository", () => {
+    let repo: string;
+    let site: string;
+    beforeAll(async () => {
+      repo = await mkdtemp(path.join(tmpdir(), "vestry-monorepo-"));
+      await mkdir(path.join(repo, ".git"));
+      await writeFile(
+        path.join(repo, ".git/config"),
+        '[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:someone/R.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n',
+      );
+      site = path.join(repo, "sites", "blog");
+      await mkdir(site, { recursive: true });
+    });
+    afterAll(() => rm(repo, { recursive: true, force: true }));
+
+    const configModule = async (plugin: Plugin) =>
+      JSON.parse(
+        /^export default (.*);$/.exec(
+          (await plugin.load("\0virtual:vestry/config"))!,
+        )![1],
+      ) as typeof config;
+
+    it("finds the folder from the git checkout", async () => {
+      const { plugin, logs } = setUp("build", {}, config, site);
+      expect((await configModule(plugin)).repo).toEqual({
+        ...config.repo,
+        directory: "sites/blog",
+      });
+      expect(logs).toEqual([
+        "Site folder in the repository: sites/blog (set repo.directory to change it)",
+      ]);
+    });
+
+    it("goes through the folder on GitHub in dev", () => {
+      const { plugin, logs } = setUp("dev", { mode: "github" }, config, site);
+      middleware(plugin);
+      expect(logs.at(-1)).toBe(
+        "Control panel at /admin (GitHub o/r, folder sites/blog)",
+      );
+    });
+
+    it("keeps the folder the config names, even the root", async () => {
+      for (const directory of ["web", ""]) {
+        const named = { ...config, repo: { ...config.repo, directory } };
+        const { plugin, logs } = setUp("build", {}, named, site);
+        expect((await configModule(plugin)).repo.directory).toBe(directory);
+        expect(logs).toEqual([]);
+      }
+    });
+
+    it("doesn't guess a folder in a checkout of another repository", async () => {
+      const other = await mkdtemp(path.join(tmpdir(), "vestry-other-"));
+      try {
+        const project = path.join(other, "code", "site");
+        await mkdir(path.join(other, ".git"), { recursive: true });
+        await mkdir(project, { recursive: true });
+        await writeFile(
+          path.join(other, ".git/config"),
+          '[remote "origin"]\n\turl = https://github.com/me/dotfiles\n',
+        );
+        const { plugin, logs } = setUp("build", {}, config, project);
+        expect((await configModule(plugin)).repo.directory).toBeUndefined();
+        expect(logs).toEqual([
+          `warn: The git checkout at ${other} has no remote for the repository o/r, so the site is taken to be at the repository's root. Set repo.directory if it is in a folder (such as "code/site").`,
+        ]);
+        // A worktree's remotes are in the common git directory.
+        await mkdir(path.join(other, "main/.git/worktrees/w"), {
+          recursive: true,
+        });
+        await writeFile(
+          path.join(other, "main/.git/config"),
+          '[remote "upstream"]\n\turl = https://github.com/o/r.git/\n',
+        );
+        await writeFile(
+          path.join(other, "main/.git/worktrees/w/commondir"),
+          "../..\n",
+        );
+        await writeFile(
+          path.join(other, "code/.git"),
+          `gitdir: ${path.join(other, "main/.git/worktrees/w")}\n`,
+        );
+        expect(withRepoDirectory(config, project).repo.directory).toBe("site");
+        await writeFile(path.join(other, "code/.git"), "nonsense\n");
+        expect(withRepoDirectory(config, project)).toBe(config);
+      } finally {
+        await rm(other, { recursive: true, force: true });
+      }
+    });
+
+    it("takes a site outside git, or at its root, to be the repository's root", () => {
+      expect(withRepoDirectory(config, root)).toBe(config);
+      expect(withRepoDirectory(config, repo)).toBe(config);
+      expect(foldersUpTo(site, repo)).toEqual([
+        site,
+        path.join(repo, "sites"),
+        repo,
+      ]);
+      expect(foldersUpTo(site, null)).toEqual([site]);
+      expect(foldersUpTo(root, repo)).toEqual([root]);
+    });
   });
 });

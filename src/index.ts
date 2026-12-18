@@ -10,6 +10,7 @@ import { createApi } from "./core/api.js";
 import type { BuildIndex } from "./core/index-types.js";
 import { buildIndex } from "./integration/build-index.js";
 import { formatterModule } from "./integration/formatter.js";
+import { withRepoDirectory } from "./integration/git.js";
 import { logoModule } from "./integration/logo.js";
 import { nodeToFetchHandler } from "./integration/dev-middleware.js";
 import { LocalSource } from "./core/sources/local.js";
@@ -68,6 +69,14 @@ export default function vestry(
         logger,
       }) => {
         const root = fileURLToPath(astroConfig.root);
+        // In a monorepo the site is a folder of its repository.
+        const site = withRepoDirectory(config, root, (line) =>
+          logger.warn(line),
+        );
+        if (site.repo.directory && config.repo.directory === undefined)
+          logger.info(
+            `Site folder in the repository: ${site.repo.directory} (set repo.directory to change it)`,
+          );
         // The config arrives as an object, so Astro can't know which file it
         // came from. Watch the conventional file name so edits restart dev.
         for (const name of [
@@ -101,7 +110,7 @@ export default function vestry(
           load(id) {
             if (!id.startsWith("\0")) return null;
             return virtualModule(id.slice(1), {
-              config,
+              config: site,
               basePath,
               root,
               index: isDev ? null : getIndex,
@@ -110,7 +119,7 @@ export default function vestry(
           configureServer(server) {
             if (!isDev) return;
             const api = createApi({
-              config,
+              config: site,
               index: { builtAt: "", files: {} },
               basePath,
               env: readEnv,
@@ -131,7 +140,7 @@ export default function vestry(
               void handler(req, res, next);
             });
             logger.info(
-              `Control panel at ${basePath} (${modeDescription(mode, config)})`,
+              `Control panel at ${basePath} (${modeDescription(mode, site)})`,
             );
           },
         };
@@ -180,7 +189,8 @@ function modeDescription(
 ): string {
   if (mode === "local") return "editing local files, no sign-in";
   if (mode === "auth") return "editing local files, sign-in required";
-  return `GitHub ${config.repo.owner}/${config.repo.name}`;
+  const { owner, name, directory } = config.repo;
+  return `GitHub ${owner}/${name}${directory ? `, folder ${directory}` : ""}`;
 }
 
 /** The source of one of the integration's virtual modules, by its id. */

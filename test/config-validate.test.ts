@@ -23,6 +23,25 @@ const posts = (overrides: Partial<CollectionConfig> = {}): VestryConfig =>
   });
 
 describe("validateConfig", () => {
+  it("checks the site's folder in the repository", () => {
+    const at = (directory: unknown) =>
+      ({ repo: { ...repo, directory } }) as unknown as VestryConfig;
+    for (const ok of [undefined, "", "sites/blog", "sites/blog/", "web"])
+      expect(() => validateConfig(at(ok))).not.toThrow();
+    for (const bad of [
+      "/sites/blog",
+      "../blog",
+      "sites/../x",
+      ".git",
+      ".",
+      "sites/./blog",
+      3,
+    ])
+      expect(() => validateConfig(at(bad))).toThrow(
+        /repo.directory must be a folder inside the repository/,
+      );
+  });
+
   it("checks forms' names, labels, icons and columns", () => {
     const withForms = (forms: unknown) =>
       ({ repo, forms }) as unknown as VestryConfig;

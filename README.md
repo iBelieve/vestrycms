@@ -114,6 +114,43 @@ them even before the GitHub App is set up. The sign-in page's heading is the
 logo alone, since a logo usually carries the name; `signIn: { showName: true }`
 adds the name under it. Without a logo, the page shows the name.
 
+### A site in a monorepo
+
+A repository can hold several sites (or a site beside other projects),
+each an Astro project in its own folder, such as `sites/blog`. Every path in
+the config (collections, assets, the logo) stays relative to the site's
+folder, and Vestry reads and commits only inside it:
+
+```ts
+repo: { owner: "me", name: "websites", directory: "sites/blog" },
+```
+
+`repo.directory` can usually be left out: the integration works it out from
+where the Astro project sits in its git checkout when it builds (the build
+logs `Site folder in the repository: sites/blog`), as it does in a build
+that clones the repository, such as Workers Builds with a root directory.
+It only does so in a checkout with a remote named like `repo.name` (any
+owner, so a fork counts), so a project copied into a folder that some other
+checkout holds is taken to be at its repository's root, with a warning.
+Name the folder when the build has no git checkout, and set it to `""` for
+a site at the repository's root whose Astro project is in a subfolder.
+
+On GitHub, the panel reads only the site's folder (one request for its
+tree, so the rest of the repository's size doesn't matter). When another
+project pushes to the branch while an editor saves, the save goes on top of
+that push if it left the files being saved alone; only a push that changed
+one of them is a conflict, as is any push under a save that deletes or
+renames a file (the push may have added a reference to it). The [build status](#build-status) shows the
+commits that changed the site's folder, and other commits only where they
+built the site (a build without watch paths, or watching shared code),
+since their builds deploy the site too (a merge that brought changes into
+the folder counts as changing it). Give `deploys.check` the site's
+Worker (`Workers Builds: blog`) when several Workers build from the
+repository, so another site's builds don't count. In `astro dev` the panel
+edits the project folder as usual. Saves are [formatted](#formatting) as
+the repository formats them, when its formatter is set up at the top
+rather than in the site's folder.
+
 ### Sign-in and users
 
 Sign-in runs on [Better Auth](https://www.better-auth.com) with its email OTP
@@ -510,6 +547,16 @@ its commits pass the project's format check. It finds the formatter itself:
 
 `format: "oxfmt"` or `format: "prettier"` names the formatter instead, and
 `format: false` saves every file exactly as the editor serializes it.
+
+In a [monorepo](#a-site-in-a-monorepo) the formatter is often set up once,
+at the top. Vestry looks from the site's folder up to the top of its git
+checkout: the formatter is the one the nearest folder sets up (by the rules
+above), and it runs from the nearest folder with its config, else the
+nearest whose `package.json` lists it. Its config, `.prettierignore` and
+`.editorconfig` are read there, and their patterns match a site's file by
+its path from there (`sites/blog/src/content/…`). The site's own
+`.prettierignore`, if it has one, is honoured too, by the site's paths.
+Outside git, only the project's root counts.
 
 Oxfmt formats JavaScript and TypeScript itself, but Markdown, MDX, YAML and
 the rest of what Vestry saves with the Prettier it bundles, given the
@@ -965,6 +1012,9 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
 - `test/shared-database.test.ts`: `auth.tablePrefix` keeping sites apart in one
   database (`node:sqlite`, real migrations).
 - `test/github-source.test.ts`: commit sequencing against a fake Git Data API.
+- `test/github-source-directory.test.ts`: a site in a folder of its
+  repository (`repo.directory`): reads by the folder's tree and commits
+  into it.
 - `test/github-app.test.ts`: GitHub App JWT and installation token cache.
 - `test/google-analytics.test.ts`: the Google Analytics provider against a fake
   Google (`test/google-fake.ts`: the token endpoint checks the service
@@ -997,8 +1047,9 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
 - `test/format.test.ts`: saving keeps the body as written where Prettier
   would change the document.
 - `test/oxfmt.test.ts`: reading Oxfmt's config and `.editorconfig`, and, for
-  a few projects, the `oxfmt` CLI's output against Vestry's own for every
-  file (the MDX fixtures, Markdown, YAML and JSON).
+  a few projects (one a site in a monorepo formatted from its root), the
+  `oxfmt` CLI's output against Vestry's own for every file (the MDX
+  fixtures, Markdown, YAML and JSON).
 - `test/paths.test.ts`: template placeholders and filters, and the config
   errors for them.
 - `test/service.test.ts`: `ContentService` on the local source in a

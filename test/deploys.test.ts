@@ -68,6 +68,33 @@ const states = (s: { commits: { state: string }[] }) =>
   s.commits.map((c) => c.state);
 
 describe("deployStatus", () => {
+  it("counts another project's commits in a monorepo only where they built the site", () => {
+    const other = (minutesAgo: number, checks: SourceCheckRun[] = []) => ({
+      ...commit(minutesAgo, checks, "Update the shop"),
+      outsideFolder: true,
+    });
+    const shared = other(5, [run("completed", "success", 4, 2)]);
+    const s = status(
+      [
+        other(3), // Built nothing for this site (watch paths).
+        other(4, [run("completed", "skipped", 4, 4)]), // Nor did this one.
+        shared, // Shared code: its build deployed the site's commits too.
+        commit(6, [run("completed", "cancelled", 5, 5)]), // Skipped for it.
+        other(30, [
+          run("completed", "success", 29, 28, "Workers Builds: shop"),
+        ]),
+        commit(60, [run("completed", "success", 59, 58)]),
+      ],
+      { limit: 2 },
+    );
+    expect(s.commits.map((c) => [c.title, c.state])).toEqual([
+      ["Update the shop", "live"],
+      ["Update page", "live"],
+    ]);
+    expect(s.commits[0].sha).toBe(shared.sha);
+    expect(s.pending).toBe(0);
+  });
+
   it("marks the deployed commit and everything before it live", () => {
     const s = status([
       commit(5, [run("completed", "success", 4, 2)]),
@@ -358,6 +385,95 @@ describe("GitHubSource.recentCommits", () => {
     ]);
     // Cached for a few seconds, so polling editors share one request.
     await src.recentCommits(10);
+    expect(queries).toHaveLength(1);
+  });
+
+  it("asks for the commits that changed the site's folder", async () => {
+    graphql = {
+      status: 200,
+      body: {
+        data: {
+          repository: {
+            ref: { target: { history: { nodes: [historyNode] } } },
+          },
+        },
+      },
+    };
+    queries.length = 0;
+    const src = new GitHubSource({
+      owner: "o",
+      repo: "r",
+      branch: "main",
+      directory: "sites/blog/",
+      token: "tok",
+      apiBase: `http://127.0.0.1:${port}/api/v3`,
+      cache: new MemoryCache(),
+    });
+    expect(await src.recentCommits(10)).toHaveLength(1);
+    expect(queries[0].variables).toEqual({
+      owner: "o",
+      name: "r",
+      ref: "refs/heads/main",
+      limit: 10,
+      path: "sites/blog",
+    });
+  });
+
+  it("marks the branch's commits that left the folder alone, then adds its older ones", async () => {
+    const node = (oid: string) => ({ ...historyNode, oid });
+    /** A commit on the branch, with the folder's tree in it and its parent. */
+    const branchNode = (oid: string, folder: string, parent?: string) => ({
+      ...node(oid),
+      folder: { oid: folder },
+      parents: {
+        nodes: parent === undefined ? [] : [{ folder: { oid: parent } }],
+      },
+    });
+    graphql = {
+      status: 200,
+      body: {
+        data: {
+          repository: {
+            ref: {
+              target: {
+                history: {
+                  nodes: [
+                    branchNode("b", "t2", "t2"),
+                    // A merge that brought changes in, which the folder's
+                    // history leaves out.
+                    branchNode("m", "t2", "t1"),
+                    branchNode("a", "t1", "t0"),
+                  ],
+                },
+                site: { nodes: [node("a"), node("old")] },
+              },
+            },
+          },
+        },
+      },
+    };
+    queries.length = 0;
+    const src = new GitHubSource({
+      owner: "o",
+      repo: "r",
+      branch: "main",
+      directory: "sites/blog",
+      token: "tok",
+      apiBase: `http://127.0.0.1:${port}/api/v3`,
+      cache: new MemoryCache(),
+    });
+    const commits = await src.recentCommits(2);
+    expect(commits.map((c) => [c.sha, c.outsideFolder ?? false])).toEqual([
+      ["b", true],
+      ["m", false],
+      ["a", false],
+      ["old", false],
+    ]);
+    const { query } = queries[0] as unknown as { query: string };
+    expect(query).toContain("site: history(first: $limit, path: $path)");
+    expect(query).toContain("...FolderChange");
+    // From the cache, the folder's older commits are still there.
+    expect(await src.recentCommits(2)).toEqual(commits);
     expect(queries).toHaveLength(1);
   });
 

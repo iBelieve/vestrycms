@@ -34,7 +34,7 @@ import { ContentService, type SaveEntryInput } from "./service.js";
 import { SourceError, withAuthor, type ContentSource } from "./source.js";
 import { isSqlDatabase } from "./sql.js";
 import { submissionStore, type SubmissionDatabase } from "./submissions.js";
-import { GitHubSource } from "./sources/github.js";
+import { GitHubSource, githubSourceInfo } from "./sources/github.js";
 import { installationTokenProvider } from "./sources/github-app.js";
 import { extname, normalizePath } from "./paths.js";
 
@@ -284,6 +284,7 @@ export function createApi(options: ApiOptions) {
       owner: config.repo.owner,
       repo: config.repo.name,
       branch: config.repo.branch,
+      directory: config.repo.directory,
       token: installationTokenProvider({
         appId: appId!,
         installationId: installationId!,
@@ -486,19 +487,23 @@ export function createApi(options: ApiOptions) {
     setupError: string | undefined,
   ): Response {
     const source = resolveSource();
-    const info = "error" in source ? null : source.info();
+    // Before the source can be built (credentials missing), the config
+    // still says where it is.
+    const info =
+      "error" in source
+        ? githubSourceInfo({
+            owner: config.repo.owner,
+            repo: config.repo.name,
+            branch: config.repo.branch,
+            directory: config.repo.directory,
+          })
+        : source.info();
     const payload: ClientConfig = {
       config: user ? clientConfig(config) : publicConfig(config),
       basePath,
       mode: options.localSource ? "local" : "github",
       auth: authRequired,
-      source: info
-        ? { label: info.label, branch: info.branch, url: info.url }
-        : {
-            label: `${config.repo.owner}/${config.repo.name}`,
-            branch: config.repo.branch,
-            url: `https://github.com/${config.repo.owner}/${config.repo.name}`,
-          },
+      source: { label: info.label, branch: info.branch, url: info.url },
       user,
       setupError: setupError ?? ("error" in source ? source.error : undefined),
     };
@@ -882,6 +887,7 @@ async function deploys(
     return deployStatus(commits, {
       check: settings.check,
       email: user.email,
+      limit: DEPLOY_HISTORY,
     });
   } catch (e) {
     if (e instanceof SourceError && e.code === "checks_forbidden")

@@ -157,7 +157,9 @@ export interface ColorField extends FieldBase<"color"> {
  * - "filename": the bare file name (`x.jpg`). Useful when the site resolves
  *   assets itself with `import.meta.glob`.
  * - "public": the URL path under `public/` (`/bulletins/x.pdf`).
- * - "repo": the repository-relative path (`src/assets/covers/x.jpg`).
+ * - "repo": the path from the project's root (`src/assets/covers/x.jpg`),
+ *   which is the repository's root unless the site is in a folder of a
+ *   monorepo (`repo.directory`).
  */
 export type AssetStorage = "relative" | "filename" | "public" | "repo";
 
@@ -544,6 +546,14 @@ export interface RepoConfig {
   name: string;
   /** Branch that commits go to. Defaults to the repository default branch. */
   branch?: string;
+  /**
+   * The site's folder in the repository, when the repository holds more
+   * than one project (a monorepo), e.g. `sites/blog`. Every other path in
+   * the config is relative to this folder, the Astro project's root. When
+   * omitted, the integration works it out at build time from where the
+   * project sits in its git checkout; `""` says the site is at the root.
+   */
+  directory?: string;
 }
 
 export interface AuthConfig {

@@ -22,6 +22,13 @@ export interface GitHubSourceOptions {
   repo: string;
   /** Branch to read from and commit to. Resolved to the default branch when omitted. */
   branch?: string;
+  /**
+   * The site's folder in the repository (`sites/blog`), for a repository
+   * that holds several projects. Paths given to and returned by the source
+   * are relative to it, and only its files are read. Empty or omitted: the
+   * repository root.
+   */
+  directory?: string;
   /** A token with contents read/write access, or a provider that mints one (e.g. a GitHub App installation token). */
   token: string | TokenProvider | (() => Promise<string>);
   cache?: Cache;
@@ -64,6 +71,8 @@ interface CachedHead {
  */
 export class GitHubSource implements ContentSource {
   #branch?: string;
+  /** The site's folder in the repository, normalised; `""` for the root. */
+  #directory: string;
   #cache: Cache;
   #headTtl: number;
   #apiBase: string;
@@ -76,6 +85,7 @@ export class GitHubSource implements ContentSource {
 
   constructor(private opts: GitHubSourceOptions) {
     this.#branch = opts.branch;
+    this.#directory = normalizePath(opts.directory ?? "");
     this.#cache = opts.cache ?? sharedMemoryCache();
     this.#headTtl = opts.headTtl ?? 20;
     this.#apiBase = (opts.apiBase ?? "https://api.github.com").replace(
@@ -85,12 +95,18 @@ export class GitHubSource implements ContentSource {
   }
 
   info(): SourceInfo {
-    return {
-      kind: "github",
-      label: `${this.opts.owner}/${this.opts.repo}${this.#branch ? `@${this.#branch}` : ""}`,
+    return githubSourceInfo({
+      owner: this.opts.owner,
+      repo: this.opts.repo,
       branch: this.#branch,
-      url: `https://github.com/${this.opts.owner}/${this.opts.repo}`,
-    };
+      directory: this.#directory,
+    });
+  }
+
+  /** A site-relative path as a repository path. */
+  #inRepo(p: string): string {
+    const n = normalizePath(p);
+    return this.#directory ? `${this.#directory}/${n}` : n;
   }
 
   get repoPath(): string {
@@ -251,14 +267,30 @@ export class GitHubSource implements ContentSource {
     return this.#shared(`tree:${commitSha}`, () => this.#loadTree(commitSha));
   }
 
-  /** The files at a commit, read in one request by the commit's SHA. */
+  /**
+   * The site's files at a commit, read in one request by the commit's SHA
+   * (with the site's folder, `<sha>:<folder>`, which GitHub resolves to
+   * that folder's tree). Paths are relative to the folder.
+   */
   async #loadTree(commitSha: string): Promise<TreeEntry[]> {
-    const key = `gh:${this.repoPath}:commit-tree:${commitSha}`;
+    const dir = this.#directory;
+    const key = `gh:${this.repoPath}:commit-tree:${commitSha}${dir ? `:${dir}` : ""}`;
     const cached = await this.#cache.get<TreeEntry[]>(key);
     if (cached) return cached;
-    const { data } = await this.#request<GitTree>(
-      `/repos/${this.repoPath}/git/trees/${commitSha}?recursive=1`,
-    );
+    const treeish = dir
+      ? `${commitSha}:${dir.split("/").map(encodeURIComponent).join("/")}`
+      : commitSha;
+    let data: GitTree;
+    try {
+      ({ data } = await this.#request<GitTree>(
+        `/repos/${this.repoPath}/git/trees/${treeish}?recursive=1`,
+      ));
+    } catch (e) {
+      // The commit exists (it is the branch head), so the folder doesn't
+      // yet: the site has no files.
+      if (dir && e instanceof SourceError && e.status === 404) return [];
+      throw e;
+    }
     if (data.truncated) {
       throw new SourceError(
         "Repository tree is too large for the GitHub API to return in one request",
@@ -317,29 +349,44 @@ export class GitHubSource implements ContentSource {
     options: CommitOptions,
   ): Promise<CommitInfo> {
     const branch = await this.branch();
-    const head = await this.#resolveHead();
-    if (options.expectedHead && options.expectedHead !== head.sha) {
-      // Someone else pushed; the caller decides whether that's a conflict for
-      // the specific files it touched. We still build on the latest head.
+    // `expectedHead` is left to the caller, which decides whether a newer
+    // head is a conflict for the files it touched. We build on the latest.
+    let head: CachedHead = await this.#resolveHead();
+    const tree = await this.#uploadChanges(changes);
+    for (let attempt = 1; ; attempt++) {
+      const commit = await this.#createCommit(head, tree, options);
+      if (await this.#moveBranch(branch, commit.sha)) {
+        await this.#committed(branch, commit.sha, commit.treeSha);
+        return { sha: commit.sha, url: commit.url };
+      }
+      const latest =
+        attempt < COMMIT_ATTEMPTS && changes.every((c) => !("delete" in c))
+          ? await this.#rebaseOnto(branch, head, changes)
+          : null;
+      if (!latest)
+        throw new SourceError(
+          "The branch changed while saving. Reload and try again.",
+          409,
+          "conflict",
+        );
+      head = latest;
     }
+  }
 
-    const tree: {
-      path: string;
-      mode: "100644";
-      type: "blob";
-      sha: string | null;
-    }[] = [];
+  /** The changes as tree entries, each new file's blob uploaded. */
+  async #uploadChanges(changes: FileChange[]): Promise<TreeChange[]> {
+    const tree: TreeChange[] = [];
     for (const change of changes) {
       if (!isSafeRepoPath(change.path)) {
         throw new SourceError(`Invalid path "${change.path}"`, 400, "bad_path");
       }
+      const entry = {
+        path: this.#inRepo(change.path),
+        mode: "100644" as const,
+        type: "blob" as const,
+      };
       if ("delete" in change) {
-        tree.push({
-          path: normalizePath(change.path),
-          mode: "100644",
-          type: "blob",
-          sha: null,
-        });
+        tree.push({ ...entry, sha: null });
         continue;
       }
       const bytes = toBytes(change.content);
@@ -357,14 +404,17 @@ export class GitHubSource implements ContentSource {
         `gh:${this.repoPath}:blob:${blob.sha}`,
         base64Encode(bytes),
       );
-      tree.push({
-        path: normalizePath(change.path),
-        mode: "100644",
-        type: "blob",
-        sha: blob.sha,
-      });
+      tree.push({ ...entry, sha: blob.sha });
     }
+    return tree;
+  }
 
+  /** A commit of the changes on top of `head` (not on the branch yet). */
+  async #createCommit(
+    head: CachedHead,
+    tree: TreeChange[],
+    options: CommitOptions,
+  ): Promise<{ sha: string; url: string; treeSha: string }> {
     const { data: newTree } = await this.#request<{ sha: string }>(
       `/repos/${this.repoPath}/git/trees`,
       {
@@ -389,34 +439,74 @@ export class GitHubSource implements ContentSource {
         parents: [head.sha],
       }),
     });
+    return { sha: commit.sha, url: commit.html_url, treeSha: newTree.sha };
+  }
+
+  /**
+   * Moves the branch to the commit. False when it is not a fast-forward:
+   * the branch moved while we were committing. A head load still in flight
+   * may have read it before it moved, so it must neither be joined nor
+   * cache what it read.
+   */
+  async #moveBranch(branch: string, sha: string): Promise<boolean> {
     try {
       await this.#request(
         `/repos/${this.repoPath}/git/refs/heads/${encodeURIComponent(branch)}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ sha: commit.sha, force: false }),
-        },
+        { method: "PATCH", body: JSON.stringify({ sha, force: false }) },
       );
+      return true;
     } catch (e) {
-      if (e instanceof SourceError && (e.status === 422 || e.status === 409)) {
-        // Not a fast-forward: the branch moved while we were committing. A
-        // head load still in flight may have read it before it moved, so it
-        // must neither be joined nor cache what it read.
-        this.#commits++;
-        this.#inflight.delete("head");
-        await this.#cache.delete(this.#headKey(branch));
-        throw new SourceError(
-          "The branch changed while saving. Reload and try again.",
-          409,
-          "conflict",
-        );
-      }
-      throw e;
+      if (!(e instanceof SourceError && (e.status === 422 || e.status === 409)))
+        throw e;
+      this.#commits++;
+      this.#inflight.delete("head");
+      await this.#cache.delete(this.#headKey(branch));
+      return false;
     }
+  }
 
+  /**
+   * The branch's head to commit again on, after someone else pushed: when
+   * none of the files we change differ between the head we built on and
+   * the new one (in a monorepo, usually another project's push), the save
+   * goes on top of it. Null when one of them changed, which is a conflict.
+   * A save that deletes a file (a rename, a deletion) is never moved: the
+   * push may have added a reference to it, which the save would leave
+   * dangling, so `commit` reports the conflict instead.
+   * The head is read afresh and not cached (see `#moveBranch`).
+   */
+  async #rebaseOnto(
+    branch: string,
+    parent: CachedHead,
+    changes: FileChange[],
+  ): Promise<CachedHead | null> {
+    const { data } = await this.#request<{ object: { sha: string } }>(
+      `/repos/${this.repoPath}/git/ref/heads/${encodeURIComponent(branch)}`,
+    );
+    const latest = data.object.sha;
+    if (latest === parent.sha) return null;
+    const [before, after] = await Promise.all([
+      this.#tree(parent.sha),
+      this.#tree(latest),
+    ]);
+    const blobAt = (entries: TreeEntry[], p: string) =>
+      entries.find((e) => e.path === p)?.sha;
+    const untouched = changes.every((change) => {
+      const p = normalizePath(change.path);
+      return blobAt(before, p) === blobAt(after, p);
+    });
+    return untouched ? { sha: latest } : null;
+  }
+
+  /** Records our commit as the branch head, so the next read sees it. */
+  async #committed(
+    branch: string,
+    sha: string,
+    treeSha: string,
+  ): Promise<void> {
     const newHead: CachedHead & { checked: number } = {
-      sha: commit.sha,
-      treeSha: newTree.sha,
+      sha,
+      treeSha,
       etag: undefined,
       checked: Date.now(),
     };
@@ -426,22 +516,22 @@ export class GitHubSource implements ContentSource {
     this.#inflight.delete("head");
     await this.#cache.set(this.#headKey(branch), newHead, 3600);
     await this.#cache.delete(this.#commitsKey(branch));
-    await this.#cache.set(
-      `gh:${this.repoPath}:commit:${commit.sha}`,
-      newTree.sha,
-    );
-    return { sha: commit.sha, url: commit.html_url };
+    await this.#cache.set(`gh:${this.repoPath}:commit:${sha}`, treeSha);
   }
 
   #commitsKey(branch: string) {
-    return `gh:${this.repoPath}:recent:${branch}`;
+    const dir = this.#directory;
+    return `gh:${this.repoPath}:recent:${branch}${dir ? `:${dir}` : ""}`;
   }
 
   /**
    * The branch's latest commits with their check runs, in one GraphQL
-   * request. Cached for a few seconds, so several editors polling share it;
-   * a commit of ours clears it. Reading check runs needs the app's Checks
-   * permission: without it this throws a 403 `checks_forbidden`.
+   * request. With a `directory`, also the latest commits that changed the
+   * site's folder; the branch's others are marked `outsideFolder`, since
+   * they matter only where they built the site. Cached for a few seconds,
+   * so several editors polling share it; a commit of ours clears it.
+   * Reading check runs needs the app's Checks permission: without it this
+   * throws a 403 `checks_forbidden`.
    */
   async recentCommits(limit: number): Promise<SourceCommit[]> {
     const branch = await this.branch();
@@ -452,24 +542,27 @@ export class GitHubSource implements ContentSource {
       checked: number;
     }>(key);
     // Freshness is checked here rather than left to the cache's TTL, which a
-    // KV cache stretches to at least a minute.
+    // KV cache stretches to at least a minute. For a site in a folder the
+    // list is the branch's commits and then the folder's own, so it is
+    // reused only as it was asked for: cut short, it would lose the latter.
     if (
       cached &&
-      cached.limit >= limit &&
+      (this.#directory ? cached.limit === limit : cached.limit >= limit) &&
       Date.now() - cached.checked < RECENT_COMMITS_TTL * 1000
     )
-      return cached.commits.slice(0, limit);
+      return this.#directory ? cached.commits : cached.commits.slice(0, limit);
     const { data } = await this.#request<GraphQLResponse<RecentCommitsData>>(
       graphqlUrl(this.#apiBase),
       {
         method: "POST",
         body: JSON.stringify({
-          query: RECENT_COMMITS_QUERY,
+          query: recentCommitsQuery(Boolean(this.#directory)),
           variables: {
             owner: this.opts.owner,
             name: this.opts.repo,
             ref: `refs/heads/${branch}`,
             limit,
+            ...(this.#directory && { path: this.#directory }),
           },
         }),
       },
@@ -482,6 +575,33 @@ export class GitHubSource implements ContentSource {
     );
     return commits;
   }
+}
+
+/**
+ * How a GitHub source describes itself: `owner/repo`, the site's folder
+ * after it, and the branch once known; the link opens the folder.
+ */
+export function githubSourceInfo({
+  owner,
+  repo,
+  branch,
+  directory,
+}: {
+  owner: string;
+  repo: string;
+  branch?: string;
+  directory?: string;
+}): SourceInfo {
+  const dir = normalizePath(directory ?? "");
+  const url = `https://github.com/${owner}/${repo}`;
+  return {
+    kind: "github",
+    label: `${owner}/${repo}${dir ? `/${dir}` : ""}${branch ? `@${branch}` : ""}`,
+    branch,
+    url: dir
+      ? `${url}/tree/${encodeURIComponent(branch ?? "HEAD")}/${dir.split("/").map(encodeURIComponent).join("/")}`
+      : url,
+  };
 }
 
 /** Appends a `Co-authored-by` trailer, which GitHub shows as a second author. */
@@ -561,6 +681,21 @@ async function responseError(
   );
 }
 
+/**
+ * How many times a save tries to move the branch: after someone else's
+ * push that left its files alone, it is committed again on top.
+ */
+const COMMIT_ATTEMPTS = 3;
+
+/** A change as an entry of the tree a commit is made from. */
+interface TreeChange {
+  path: string;
+  mode: "100644";
+  type: "blob";
+  /** The blob, or null to delete the file. */
+  sha: string | null;
+}
+
 /** How long (ms) a pending head or tree load is joined by other callers. */
 const SHARED_LOAD_MS = 10_000;
 
@@ -589,67 +724,93 @@ function settleWithin<T>(
 /** How long (seconds) recent commits and their check runs are reused. */
 const RECENT_COMMITS_TTL = 5;
 
-const RECENT_COMMITS_QUERY = `query($owner: String!, $name: String!, $ref: String!, $limit: Int!) {
-  repository(owner: $owner, name: $name) {
-    ref(qualifiedName: $ref) {
-      target {
-        ... on Commit {
-          history(first: $limit) {
-            nodes {
-              oid
-              messageHeadline
-              message
-              committedDate
-              url
-              author { name email }
-              checkSuites(first: 10) {
-                nodes {
-                  checkRuns(first: 10) {
-                    nodes { name status conclusion startedAt completedAt detailsUrl }
-                  }
-                }
-              }
-            }
-          }
-        }
+const COMMIT_FIELDS = `fragment CommitFields on Commit {
+  oid
+  messageHeadline
+  message
+  committedDate
+  url
+  author { name email }
+  checkSuites(first: 10) {
+    nodes {
+      checkRuns(first: 10) {
+        nodes { name status conclusion startedAt completedAt detailsUrl }
       }
     }
   }
 }`;
+
+/**
+ * Whether a commit changed the site's folder: the folder's tree in it and
+ * in its first parent (so a merge that brought changes in counts, which
+ * `history(path:)` leaves out).
+ */
+const FOLDER_CHANGE = `fragment FolderChange on Commit {
+  folder: file(path: $path) { oid }
+  parents(first: 1) { nodes { folder: file(path: $path) { oid } } }
+}`;
+
+/**
+ * The branch's latest commits, and for a site in a folder (`$path`)
+ * whether each changed it, and the latest that changed it (`site`).
+ */
+const recentCommitsQuery = (
+  folder: boolean,
+) => `query($owner: String!, $name: String!, $ref: String!, $limit: Int!${folder ? ", $path: String!" : ""}) {
+  repository(owner: $owner, name: $name) {
+    ref(qualifiedName: $ref) {
+      target {
+        ... on Commit {
+          history(first: $limit) { nodes { ...CommitFields${folder ? " ...FolderChange" : ""} } }${folder ? "\n          site: history(first: $limit, path: $path) { nodes { ...CommitFields } }" : ""}
+        }
+      }
+    }
+  }
+}
+${COMMIT_FIELDS}${folder ? `\n${FOLDER_CHANGE}` : ""}`;
 
 interface GraphQLResponse<T> {
   data?: T | null;
   errors?: { type?: string; message: string; path?: (string | number)[] }[];
 }
 
+type CommitNode = RecentCommitsHistory["nodes"][number];
+
+interface RecentCommitsHistory {
+  nodes: {
+    oid: string;
+    messageHeadline: string;
+    message: string;
+    committedDate: string;
+    url: string | null;
+    author: { name: string | null; email: string | null } | null;
+    /** For a site in a folder: the folder's tree, if it has one. */
+    folder?: { oid: string } | null;
+    parents?: { nodes: { folder?: { oid: string } | null }[] };
+    checkSuites: {
+      nodes: {
+        checkRuns: {
+          nodes: {
+            name: string;
+            status: string;
+            conclusion: string | null;
+            startedAt: string | null;
+            completedAt: string | null;
+            detailsUrl: string | null;
+          }[];
+        } | null;
+      }[];
+    } | null;
+  }[];
+}
+
 interface RecentCommitsData {
   repository: {
     ref: {
       target: {
-        history?: {
-          nodes: {
-            oid: string;
-            messageHeadline: string;
-            message: string;
-            committedDate: string;
-            url: string | null;
-            author: { name: string | null; email: string | null } | null;
-            checkSuites: {
-              nodes: {
-                checkRuns: {
-                  nodes: {
-                    name: string;
-                    status: string;
-                    conclusion: string | null;
-                    startedAt: string | null;
-                    completedAt: string | null;
-                    detailsUrl: string | null;
-                  }[];
-                } | null;
-              }[];
-            } | null;
-          }[];
-        };
+        history?: RecentCommitsHistory;
+        /** For a site in a folder: the commits that changed it. */
+        site?: RecentCommitsHistory;
       } | null;
     } | null;
   } | null;
@@ -685,7 +846,38 @@ function readRecentCommits(
     }
     return [];
   }
-  return history.nodes.map((node) => ({
+  const site = response.data?.repository?.ref?.target?.site;
+  if (!site) return history.nodes.map((node) => sourceCommit(node));
+  // A site in a folder: the branch's commits, marking those that changed
+  // nothing in it, then the folder's own older ones.
+  const inFolder = new Set(site.nodes.map((node) => node.oid));
+  const listed = new Set(history.nodes.map((node) => node.oid));
+  return [
+    ...history.nodes.map((node) =>
+      sourceCommit(
+        node,
+        !inFolder.has(node.oid) && changedFolder(node) !== true,
+      ),
+    ),
+    ...site.nodes
+      .filter((node) => !listed.has(node.oid))
+      .map((node) => sourceCommit(node)),
+  ];
+}
+
+/**
+ * Whether the commit changed the site's folder from its first parent's (a
+ * root commit did), or `undefined` if the response doesn't say.
+ */
+function changedFolder(node: CommitNode): boolean | undefined {
+  if (!node.parents) return undefined;
+  const parent = node.parents.nodes[0];
+  if (!parent) return true;
+  return (node.folder?.oid ?? null) !== (parent.folder?.oid ?? null);
+}
+
+function sourceCommit(node: CommitNode, outsideFolder = false): SourceCommit {
+  return {
     sha: node.oid,
     title: node.messageHeadline,
     message: node.message,
@@ -705,7 +897,8 @@ function readRecentCommits(
         url: run.detailsUrl,
       })),
     ),
-  }));
+    ...(outsideFolder && { outsideFolder }),
+  };
 }
 
 /** GraphQL's check status as the REST names: anything not yet running is queued. */

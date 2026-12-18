@@ -5,6 +5,7 @@
 import {
   isSafeRepoPath,
   isSafeSlug,
+  normalizePath,
   parsePathPattern,
   templateError,
 } from "../core/paths.js";
@@ -163,6 +164,7 @@ export function validateConfig(config: VestryConfig) {
   if (!config.repo?.owner || !config.repo?.name) {
     fail("config.repo.owner and config.repo.name are required");
   }
+  checkRepoDirectory(config.repo.directory);
   checkTemplate("commitMessage", config.commitMessage);
   checkLogo(config.logo);
   checkSignIn(config.signIn);
@@ -273,6 +275,21 @@ function checkSignIn(signIn: VestryConfig["signIn"]) {
   if (unknown) fail(`signIn has an unknown key "${unknown}"; use showName`);
   if (signIn.showName !== undefined && typeof signIn.showName !== "boolean")
     fail("signIn.showName must be true or false");
+}
+
+/** The site's folder: `""` (the root) or a path inside the repository. */
+function checkRepoDirectory(directory: unknown) {
+  if (directory === undefined || directory === "") return;
+  if (
+    typeof directory !== "string" ||
+    directory.startsWith("/") ||
+    !isSafeRepoPath(directory) ||
+    // `.` would reach GitHub as a path segment (`./src/…`), which it refuses.
+    normalizePath(directory).split("/").includes(".")
+  )
+    fail(
+      `repo.directory must be a folder inside the repository, such as "sites/blog" (got ${JSON.stringify(directory)})`,
+    );
 }
 
 function checkDeploys(deploys: VestryConfig["deploys"]) {
