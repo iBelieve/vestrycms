@@ -27,9 +27,11 @@ main consumer; keep it free of site-specific code.
   `pnpm test:coverage` and then `pnpm health`.
 - `pnpm check:deps` (latest-or-bust, also in CI) fails if a dependency the
   branch adds or changes since `origin/master` isn't the newest release the
-  7-day `minimumReleaseAge` allows. Add dependencies at their newest
-  release; to hold one back on purpose, exempt it in `latest-or-bust.json`
-  with the reason. latest-or-bust is our own package, so it's in
+  7-day `minimumReleaseAge` allows, or changes `packageManager` to
+  anything but the newest pnpm, or `.node-version` to anything older than
+  the newest Node.js LTS line. Add dependencies at their newest release; to
+  hold one back on purpose, exempt it in `latest-or-bust.json` with the
+  reason (`pnpm` and `node` for the package manager and Node.js). latest-or-bust is our own package, so it's in
   `minimumReleaseAgeExclude` and Dependabot's cooldown `exclude`.
 - `pnpm health` (Fallow's `health --complexity`, reading `coverage/` from
   `pnpm test:coverage`) fails on any function with cyclomatic complexity
