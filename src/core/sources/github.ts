@@ -360,7 +360,7 @@ export class GitHubSource implements ContentSource {
         return { sha: commit.sha, url: commit.url };
       }
       const latest =
-        attempt < COMMIT_ATTEMPTS
+        attempt < COMMIT_ATTEMPTS && changes.every((c) => !("delete" in c))
           ? await this.#rebaseOnto(branch, head, changes)
           : null;
       if (!latest)
@@ -470,6 +470,9 @@ export class GitHubSource implements ContentSource {
    * none of the files we change differ between the head we built on and
    * the new one (in a monorepo, usually another project's push), the save
    * goes on top of it. Null when one of them changed, which is a conflict.
+   * A save that deletes a file (a rename, a deletion) is never moved: the
+   * push may have added a reference to it, which the save would leave
+   * dangling, so `commit` reports the conflict instead.
    * The head is read afresh and not cached (see `#moveBranch`).
    */
   async #rebaseOnto(
@@ -539,13 +542,15 @@ export class GitHubSource implements ContentSource {
       checked: number;
     }>(key);
     // Freshness is checked here rather than left to the cache's TTL, which a
-    // KV cache stretches to at least a minute.
+    // KV cache stretches to at least a minute. For a site in a folder the
+    // list is the branch's commits and then the folder's own, so it is
+    // reused only as it was asked for: cut short, it would lose the latter.
     if (
       cached &&
-      cached.limit >= limit &&
+      (this.#directory ? cached.limit === limit : cached.limit >= limit) &&
       Date.now() - cached.checked < RECENT_COMMITS_TTL * 1000
     )
-      return cached.commits.slice(0, limit);
+      return this.#directory ? cached.commits : cached.commits.slice(0, limit);
     const { data } = await this.#request<GraphQLResponse<RecentCommitsData>>(
       graphqlUrl(this.#apiBase),
       {
@@ -736,8 +741,18 @@ const COMMIT_FIELDS = `fragment CommitFields on Commit {
 }`;
 
 /**
- * The branch's latest commits, and for a site in a folder (`$path`) also
- * the latest that changed the folder (`site`).
+ * Whether a commit changed the site's folder: the folder's tree in it and
+ * in its first parent (so a merge that brought changes in counts, which
+ * `history(path:)` leaves out).
+ */
+const FOLDER_CHANGE = `fragment FolderChange on Commit {
+  folder: file(path: $path) { oid }
+  parents(first: 1) { nodes { folder: file(path: $path) { oid } } }
+}`;
+
+/**
+ * The branch's latest commits, and for a site in a folder (`$path`)
+ * whether each changed it, and the latest that changed it (`site`).
  */
 const recentCommitsQuery = (
   folder: boolean,
@@ -746,13 +761,13 @@ const recentCommitsQuery = (
     ref(qualifiedName: $ref) {
       target {
         ... on Commit {
-          history(first: $limit) { nodes { ...CommitFields } }${folder ? "\n          site: history(first: $limit, path: $path) { nodes { ...CommitFields } }" : ""}
+          history(first: $limit) { nodes { ...CommitFields${folder ? " ...FolderChange" : ""} } }${folder ? "\n          site: history(first: $limit, path: $path) { nodes { ...CommitFields } }" : ""}
         }
       }
     }
   }
 }
-${COMMIT_FIELDS}`;
+${COMMIT_FIELDS}${folder ? `\n${FOLDER_CHANGE}` : ""}`;
 
 interface GraphQLResponse<T> {
   data?: T | null;
@@ -769,6 +784,9 @@ interface RecentCommitsHistory {
     committedDate: string;
     url: string | null;
     author: { name: string | null; email: string | null } | null;
+    /** For a site in a folder: the folder's tree, if it has one. */
+    folder?: { oid: string } | null;
+    parents?: { nodes: { folder?: { oid: string } | null }[] };
     checkSuites: {
       nodes: {
         checkRuns: {
@@ -835,11 +853,27 @@ function readRecentCommits(
   const inFolder = new Set(site.nodes.map((node) => node.oid));
   const listed = new Set(history.nodes.map((node) => node.oid));
   return [
-    ...history.nodes.map((node) => sourceCommit(node, !inFolder.has(node.oid))),
+    ...history.nodes.map((node) =>
+      sourceCommit(
+        node,
+        !inFolder.has(node.oid) && changedFolder(node) !== true,
+      ),
+    ),
     ...site.nodes
       .filter((node) => !listed.has(node.oid))
       .map((node) => sourceCommit(node)),
   ];
+}
+
+/**
+ * Whether the commit changed the site's folder from its first parent's (a
+ * root commit did), or `undefined` if the response doesn't say.
+ */
+function changedFolder(node: CommitNode): boolean | undefined {
+  if (!node.parents) return undefined;
+  const parent = node.parents.nodes[0];
+  if (!parent) return true;
+  return (node.folder?.oid ?? null) !== (parent.folder?.oid ?? null);
 }
 
 function sourceCommit(node: CommitNode, outsideFolder = false): SourceCommit {

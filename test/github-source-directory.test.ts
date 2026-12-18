@@ -213,6 +213,20 @@ describe("GitHubSource in a folder of the repository", () => {
     expect(head).toBe(other);
   });
 
+  it("reports a conflict for a save that deletes a file, whatever the push changed", async () => {
+    await blog.head();
+    push("sites/shop/src/content/posts/b.md", "# Links to blog B\n");
+    await expect(
+      blog.commit(
+        [
+          { path: "src/content/posts/b.md", delete: true },
+          { path: "src/content/posts/c.md", content: "# Blog C\n" },
+        ],
+        { message: "Rename B to C" },
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("says which folder it edits, and links to it", () => {
     expect(blog.info()).toEqual({
       kind: "github",

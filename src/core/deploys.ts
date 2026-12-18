@@ -131,7 +131,7 @@ export function deployStatus(
   const check = options.check?.trim();
   const prefixes = check ? [check] : DEFAULT_DEPLOY_CHECKS;
   const commits = sourceCommits.filter(
-    (c) => !c.outsideFolder || deployCheck(c.checks, prefixes),
+    (c) => !c.outsideFolder || builtSite(deployCheck(c.checks, prefixes)),
   );
   const builds = commits.map((c) => deployCheck(c.checks, prefixes));
   if (!builds.some(Boolean)) return { available: false, reason: "no-builds" };
@@ -175,6 +175,14 @@ export function deployStatus(
     typicalSeconds: medianSeconds(builds, (_, i) => commits[i].date),
     typicalBuildSeconds: medianSeconds(builds, (build) => build.startedAt),
   };
+}
+
+/** Conclusions of a run that didn't build (as a host may post for watch paths). */
+const NOT_BUILT = new Set(["skipped", "neutral", "cancelled"]);
+
+/** Whether another project's commit built the site: a run that wasn't skipped. */
+function builtSite(build: SourceCheckRun | null): boolean {
+  return build !== null && !NOT_BUILT.has(build.conclusion ?? "");
 }
 
 /**

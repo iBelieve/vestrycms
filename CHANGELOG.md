@@ -31,8 +31,9 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 - **A save no longer fails when someone else pushed** to the branch in
   the meantime, as long as that push left the saved files alone: it is
-  committed again on top of the new head. Only a push that changed one of
-  the files is still a conflict. This matters most in a monorepo, where
+  committed again on top of the new head. A push that changed one of the
+  files is still a conflict, as is any push under a save that deletes or
+  renames a file. This matters most in a monorepo, where
   other projects push often.
 - **Prettier is detected from the project's config or `package.json`**
   (a Prettier config, or `prettier` in `dependencies` or

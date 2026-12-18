@@ -139,10 +139,12 @@ On GitHub, the panel reads only the site's folder (one request for its
 tree, so the rest of the repository's size doesn't matter). When another
 project pushes to the branch while an editor saves, the save goes on top of
 that push if it left the files being saved alone; only a push that changed
-one of them is a conflict. The [build status](#build-status) shows the
+one of them is a conflict, as is any push under a save that deletes or
+renames a file (the push may have added a reference to it). The [build status](#build-status) shows the
 commits that changed the site's folder, and other commits only where they
 built the site (a build without watch paths, or watching shared code),
-since their builds deploy the site too. Give `deploys.check` the site's
+since their builds deploy the site too (a merge that brought changes into
+the folder counts as changing it). Give `deploys.check` the site's
 Worker (`Workers Builds: blog`) when several Workers build from the
 repository, so another site's builds don't count. In `astro dev` the panel
 edits the project folder as usual. Saves are [formatted](#formatting) as
