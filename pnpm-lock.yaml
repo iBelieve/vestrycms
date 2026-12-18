@@ -321,8 +321,8 @@ importers:
         specifier: ^31.0.0
         version: 31.0.1(@noble/hashes@2.4.0)
       latest-or-bust:
-        specifier: ^0.2.0
-        version: 0.2.0
+        specifier: ^0.3.0
+        version: 0.3.0
       oxfmt:
         specifier: ^0.81.0
         version: 0.81.0(@astrojs/compiler-rs@0.5.3)
@@ -2665,8 +2665,8 @@ packages:
     resolution: {integrity: sha512-ixHU1H4R+LeC5Y0nAhYgiGRFpFRHm2DXKEmJSs/vbes9sKXyssyzxzE/NYiOJX5fY0BL28biCre3GqlCqUwyXQ==}
     engines: {node: '>=22.0.0'}
 
-  latest-or-bust@0.2.0:
-    resolution: {integrity: sha512-AaUpYuMcZ6Ii7Vx7a9hJCFrw6RZNYlPOoCtfmgdG3CW0ViDUcQIJIL0b3caNNkXlZ9I5Wk8BVVsP3iDJLvXwtQ==}
+  latest-or-bust@0.3.0:
+    resolution: {integrity: sha512-ijz8BF5IGKKYDcF+7dHER8hYMZkbnVDIgoHP0u72N3fOF5a0rgHcfQxea6fMOcOBcGq2o4MmEIV3Zah4yoB/Mw==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
     hasBin: true
 
@@ -5585,7 +5585,7 @@ snapshots:
 
   kysely@0.29.8: {}
 
-  latest-or-bust@0.2.0:
+  latest-or-bust@0.3.0:
     dependencies:
       npm-check-updates: 23.1.1
       smol-toml: 1.9.1
