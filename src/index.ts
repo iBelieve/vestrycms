@@ -205,7 +205,7 @@ async function virtualModule(
     case VIRTUAL.runtime:
       return `export const basePath = ${JSON.stringify(basePath)};\nexport const name = ${JSON.stringify(config.name ?? "Vestry")};`;
     case VIRTUAL.formatter:
-      return formatterModule(root, config.format !== false);
+      return formatterModule(root, config.format);
     case VIRTUAL.logo:
       return logoModule(root, config.logo);
     case VIRTUAL.index:

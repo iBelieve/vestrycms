@@ -26,10 +26,7 @@ export function ignoreMatcher(source: string): (path: string) => boolean {
     return ignored;
   };
   return (path) => {
-    const segments = path
-      .replace(/\\/g, "/")
-      .replace(/^\.?\/+/, "")
-      .split("/");
+    const segments = normalize(path).split("/");
     // From the top down: once a directory is ignored, so is all it holds.
     for (let depth = 1; depth <= segments.length; depth++)
       if (decide(segments.slice(0, depth).join("/"), depth < segments.length))
@@ -42,18 +39,59 @@ const escapeChar = (char: string) =>
   char.replace(/[\\^$.|+()[\]{}*?]/g, "\\$&");
 
 function toRegExp(pattern: string): RegExp {
-  let body = pattern.replace(/\/+$/, "");
+  const body = pattern.replace(/\/+$/, "");
   // A pattern with a slash (other than a trailing one) is relative to the root.
   const anchored = body.includes("/");
-  body = body.replace(/^\/+/, "");
+  const source = translateAll(body.replace(/^\/+/, ""));
+  // Matching a directory ignores everything beneath it.
+  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}(?:/.*)?$`);
+}
+
+/**
+ * A matcher for the globs of Prettier's and Oxfmt's `overrides` and of
+ * `.editorconfig`'s sections. A pattern without a slash matches a file's
+ * name in any directory, and one with a slash the path from the root (a
+ * leading `./` anchors a name to the root). `{a,b}` matches either. Unlike
+ * `ignoreMatcher`, a pattern that names a directory doesn't match the files
+ * in it.
+ */
+export function globMatcher(patterns: string[]): (path: string) => boolean {
+  const regexps = patterns.flatMap(expandBraces).map((pattern) => {
+    const anchored = pattern.includes("/");
+    const source = translateAll(pattern.replace(/^\.\//, ""));
+    return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}$`);
+  });
+  return (path) => {
+    const normalized = normalize(path);
+    return regexps.some((regexp) => regexp.test(normalized));
+  };
+}
+
+/** `*.{yml,yaml}` as `*.yml` and `*.yaml`. */
+export function expandBraces(glob: string): string[] {
+  const match = /\{([^{}]*,[^{}]*)\}/.exec(glob);
+  if (!match) return [glob];
+  const before = glob.slice(0, match.index);
+  const after = glob.slice(match.index + match[0].length);
+  return match[1]
+    .split(",")
+    .flatMap((choice) => expandBraces(before + choice + after));
+}
+
+/** A path relative to the root, with forward slashes. */
+function normalize(path: string): string {
+  return path.replace(/\\/g, "/").replace(/^\.?\/+/, "");
+}
+
+/** The regular expression for a whole pattern. */
+function translateAll(body: string): string {
   let source = "";
   for (let i = 0; i < body.length;) {
     const [part, next] = translate(body, i);
     source += part;
     i = next;
   }
-  // Matching a directory ignores everything beneath it.
-  return new RegExp(`^${anchored ? "" : "(?:.*/)?"}${source}(?:/.*)?$`);
+  return source;
 }
 
 /**

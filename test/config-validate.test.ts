@@ -545,6 +545,16 @@ describe("validateConfig", () => {
     );
   });
 
+  it("accepts format as true, false, prettier or oxfmt", () => {
+    const withFormat = (format: unknown) =>
+      ({ repo, format }) as unknown as VestryConfig;
+    for (const format of [undefined, true, false, "prettier", "oxfmt"])
+      expect(() => validateConfig(withFormat(format))).not.toThrow();
+    expect(() => validateConfig(withFormat("biome"))).toThrow(
+      'format must be true, false, "prettier" or "oxfmt"',
+    );
+  });
+
   it("still requires the repository", () => {
     expect(() => validateConfig({ repo: { owner: "", name: "" } })).toThrow(
       /repo\.owner/,

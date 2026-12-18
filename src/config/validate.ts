@@ -168,6 +168,7 @@ export function validateConfig(config: VestryConfig) {
   checkSignIn(config.signIn);
   checkDeploys(config.deploys);
   checkAnalytics(config.analytics);
+  checkFormat(config.format);
 
   for (const [key, col] of Object.entries(config.collections ?? {}))
     checkCollection(config, `collection "${key}"`, col);
@@ -283,6 +284,16 @@ function checkDeploys(deploys: VestryConfig["deploys"]) {
     (typeof deploys.check !== "string" || !deploys.check.trim())
   )
     fail("deploys.check must be a check run name (or the start of one)");
+}
+
+function checkFormat(format: unknown) {
+  if (
+    format !== undefined &&
+    typeof format !== "boolean" &&
+    format !== "prettier" &&
+    format !== "oxfmt"
+  )
+    fail('format must be true, false, "prettier" or "oxfmt"');
 }
 
 function checkAnalytics(analytics: VestryConfig["analytics"]) {
