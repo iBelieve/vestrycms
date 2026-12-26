@@ -48,6 +48,14 @@
       "types": "./dist/core/submissions.d.ts",
       "default": "./dist/core/submissions.js"
     },
+    "./page-api": {
+      "types": "./dist/core/custom-pages.d.ts",
+      "default": "./dist/core/custom-pages.js"
+    },
+    "./panel": {
+      "types": "./dist/ui/panel.d.ts",
+      "default": "./dist/ui/panel.js"
+    },
     "./pages/admin.astro": "./dist/pages/admin.astro",
     "./pages/api": {
       "types": "./dist/pages/api.d.ts",

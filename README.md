@@ -863,6 +863,81 @@ when a query first finds it missing, until an admin deletes them. In local mode 
 `VESTRY_MODE=auth`) the page has no database to read; in `astro dev` the
 site's handler writes to Wrangler's local D1, not `.vestry/auth.sqlite`.
 
+## Custom pages
+
+A site can add pages of its own to the control panel, for work that isn't
+content: requests to answer, orders, reports. Name each in the config, with
+the project paths of its React component and, if it needs one, its API:
+
+```ts
+customPages: {
+  orders: {
+    label: "Orders",
+    icon: "shopping-cart",
+    component: "src/admin/orders/page.tsx",
+    api: "src/admin/orders/api.ts",
+    badge: true,
+  },
+},
+```
+
+The page is at `/admin/pages/orders`, for admins (`role: "editor"` lets
+editors in too), and may have routes below that. It is listed in the sidebar
+where `navigation` names it (`customPages.orders`), else under Tools. With
+`badge`, a count beside it comes from the API's `badge` path
+(`{ count: 3 }`).
+
+The component is built from `vestrycms/panel`: the panel's `TopBar`,
+`Button`, `Modal`, `Loading` and the rest, its router (`Routes`, `Link`),
+and hooks for the page's own API:
+
+```tsx
+import {
+  TopBar,
+  usePage,
+  usePageMutation,
+  usePageQuery,
+} from "vestrycms/panel";
+
+export default function Orders() {
+  const { label } = usePage();
+  const { data } = usePageQuery<{ orders: Order[] }>("orders");
+  const ship = usePageMutation<string>(
+    (id) => ({ path: `orders/${id}/ship` }),
+    {
+      success: "Shipped.",
+    },
+  );
+  // …
+}
+```
+
+`usePageMutation` sends a POST, shows a failure as a toast and then reloads
+what the page shows. React itself comes from the control panel, so the site
+needs only `@types/react` and `"jsx": "react-jsx"` in its `tsconfig.json`.
+The panel's styles are plain classes (`v-card`, `v-table`); a page can import
+a stylesheet of its own.
+
+The API module's default export answers `/admin/api/pages/orders/…`. Vestry
+has already checked the session and the role, so the handler only does its
+work, on the server with the site's own bindings:
+
+```ts
+import { env } from "cloudflare:workers";
+import { PageError, type PageHandler } from "vestrycms/page-api";
+
+const handler: PageHandler = async ({ request, path, user }) => {
+  if (path[0] === "orders") return { orders: await listOrders(env.DB) };
+  return null; // 404
+};
+export default handler;
+```
+
+What it returns is sent as JSON (or a `Response` as it is), and a
+`PageError`'s message is shown to the user. In `astro dev` these requests go
+through the site's own server, so bindings work as they do elsewhere on the
+site; in local mode the user is a stand-in admin.
+
 ## Field types
 
 `text`, `textarea`, `slug`, `number`, `boolean`, `date` (optional time),

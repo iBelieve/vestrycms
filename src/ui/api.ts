@@ -136,6 +136,16 @@ export function createClient(basePath: string) {
     /** Visitor numbers from the site's analytics provider. */
     analytics: (period: AnalyticsPeriod) =>
       request<AnalyticsStatus>(`/analytics?period=${period}`),
+    /** A request to a custom page's own API (`customPages.<key>.api`). */
+    page: <T>(
+      key: string,
+      path: string,
+      init: { method?: string; body?: unknown } = {},
+    ) =>
+      request<T>(`/pages/${enc(key)}/${path}`, {
+        method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+        ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      }),
     listUsers: () => request<{ users: PublicUser[] }>("/users"),
     inviteUser: (input: { email: string; name?: string; role: Role }) =>
       request<{ user: PublicUser; mailError?: string }>("/users", {

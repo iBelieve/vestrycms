@@ -90,7 +90,10 @@ main consumer; keep it free of site-specific code.
 - Only `dist/` is published. Exports: `.`, `./config`, `./core`, `./mdx`
   (the MDX ⇄ editor document converter, for migration scripts), `./forms`
   (`saveSubmission`, for a site's form handlers; it must not import Better
-  Auth or anything else heavy), `./pages/admin.astro`, `./pages/api`. The integration injects its routes
+  Auth or anything else heavy), `./panel` (what a site's custom pages are built from;
+  excluded from Vite's optimizer, since a second copy would have React
+  contexts of its own), `./page-api` (their handlers' types and `PageError`),
+  `./pages/admin.astro`, `./pages/api`. The integration injects its routes
   by package specifier (`vestrycms/pages/...`), so the package name and
   these exports must stay in step.
 - Relative imports use `.js` extensions so tsc output runs as-is.

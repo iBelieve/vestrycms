@@ -506,6 +506,19 @@ button.v-chrome__chip:hover {
 .v-nav__link.is-active svg {
   color: var(--v-primary);
 }
+/* How many things wait on a custom page. */
+.v-nav__badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--v-primary);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+}
 
 .v-main {
   min-width: 0;

@@ -20,6 +20,12 @@ import {
   isAnalyticsPeriod,
 } from "./analytics/index.js";
 import { sharedMemoryCache, type Cache } from "./cache.js";
+import {
+  answerPage,
+  devUser,
+  mayOpenPage,
+  type PageHandlers,
+} from "./custom-pages.js";
 import { buildDashboard } from "./dashboard.js";
 import {
   DEPLOY_HISTORY,
@@ -73,6 +79,13 @@ export interface ApiOptions {
    */
   submissionsDatabase?: SubmissionDatabase;
   cache?: Cache;
+  /** The custom pages' request handlers, by the page's key. */
+  pageHandlers?: PageHandlers;
+  /**
+   * Development: this API is behind the dev server's middleware, which has
+   * checked sign-in and names the user in `DEV_USER_HEADER`.
+   */
+  devProxy?: boolean;
   /** Fetch for outside services such as analytics (defaults to the global one). */
   fetch?: typeof fetch;
   /** Hook that lets hosts supply the remote source (defaults to GitHub via a GitHub App). */
@@ -170,7 +183,9 @@ export function createApi(options: ApiOptions) {
   const { config, basePath } = options;
   const apiPrefix = `${basePath.replace(/\/$/, "")}/api`;
   const cookiePath = basePath.replace(/\/$/, "") || "/";
-  const authRequired = !options.localSource || options.auth?.required === true;
+  const authRequired =
+    !options.devProxy &&
+    (!options.localSource || options.auth?.required === true);
   const databaseBinding = options.databaseBinding ?? DEFAULT_DATABASE_BINDING;
   let remoteSource: ContentSource | undefined;
   /**
@@ -411,6 +426,7 @@ export function createApi(options: ApiOptions) {
     }
     if (segments[0] === "submissions")
       return submissionsRoute(route, user, ctx);
+    if (segments[0] === "pages") return customPageRoute(request, route, user);
 
     // Analytics come from the provider, not the repository.
     if (segments[0] === "analytics" && method === "GET") return analytics(url);
@@ -473,6 +489,7 @@ export function createApi(options: ApiOptions) {
     vestryAuth: VestryAuth | null,
     cookies: string[],
   ): Promise<PublicUser | null> {
+    if (options.devProxy) return devUser(request);
     if (!vestryAuth) return authRequired ? null : LOCAL_USER;
     const { headers, response: session } = await vestryAuth.auth.api.getSession(
       { headers: request.headers, returnHeaders: true },
@@ -531,6 +548,30 @@ export function createApi(options: ApiOptions) {
     return route.segments.length === 2
       ? listSubmissions(store, route, form)
       : submissionRequest(store, route, form);
+  }
+
+  /** `/pages/<key>/…`: the site's own handler, for those who may open the page. */
+  async function customPageRoute(
+    request: Request,
+    { segments }: Route,
+    user: PublicUser,
+  ): Promise<Response> {
+    const key = segments[1] ?? "";
+    const page = Object.hasOwn(config.customPages ?? {}, key)
+      ? config.customPages![key]
+      : undefined;
+    if (!page) return notFound();
+    if (!mayOpenPage(page, user))
+      return error(`Only admins can open ${page.label}.`, 403, "forbidden");
+    const load = options.pageHandlers?.[key];
+    if (!load) return notFound();
+    return answerPage(load, { request, path: segments.slice(2), user });
+  }
+
+  /** Who a request is from, for the dev server's middleware. */
+  async function requestUser(request: Request): Promise<PublicUser | null> {
+    const { vestryAuth } = await signInSetup(new URL(request.url), {});
+    return currentUser(request, vestryAuth, []);
   }
 
   function submissionStoreFor(
@@ -623,7 +664,7 @@ export function createApi(options: ApiOptions) {
     return notFound();
   }
 
-  return { handle, apiPrefix };
+  return { handle, apiPrefix, currentUser: requestUser };
 }
 
 /** An API request: its URL, its path below the API and its method. */

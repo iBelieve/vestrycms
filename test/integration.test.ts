@@ -490,7 +490,7 @@ describe("the integration", () => {
       `export default ${JSON.stringify(config)};`,
     );
     expect(await plugin.load("\0virtual:vestry/runtime")).toBe(
-      `export const basePath = "/admin";\nexport const name = "Test Site";`,
+      `export const basePath = "/admin";\nexport const name = "Test Site";\nexport const devProxy = false;`,
     );
     expect(await plugin.load("\0virtual:vestry/formatter")).toContain(
       "export const available = false;",

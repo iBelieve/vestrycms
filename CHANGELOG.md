@@ -7,6 +7,10 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 ### Added
 
+- **Custom pages.** `customPages` adds a site's own pages to the control
+  panel: a React component built from `vestrycms/panel`, an API that Vestry
+  answers only for signed-in users with the page's role
+  (`vestrycms/page-api`), and a count beside the page in the sidebar.
 - **Oxfmt.** A project that formats with
   [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) (an Oxfmt config at its
   root, or `oxfmt` in its `package.json`) has its files formatted as `oxfmt`

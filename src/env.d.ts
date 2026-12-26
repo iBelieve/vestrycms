@@ -11,6 +11,26 @@ declare module "virtual:vestry/index" {
 declare module "virtual:vestry/runtime" {
   export const basePath: string;
   export const name: string;
+  /**
+   * In `astro dev`, the dev server's middleware checks sign-in and says who
+   * the user is in a header; false in a build.
+   */
+  export const devProxy: boolean;
+}
+
+declare module "virtual:vestry/custom-pages" {
+  /** Loads each custom page's component, by the page's key. */
+  const pages: Record<
+    string,
+    () => Promise<{ default: import("react").ComponentType }>
+  >;
+  export default pages;
+}
+
+declare module "virtual:vestry/custom-page-handlers" {
+  /** Loads each custom page's request handler, by the page's key. */
+  const handlers: import("./core/custom-pages.js").PageHandlers;
+  export default handlers;
 }
 
 declare module "virtual:vestry/formatter" {
