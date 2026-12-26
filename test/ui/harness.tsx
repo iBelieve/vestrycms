@@ -46,7 +46,8 @@ HTMLElement.prototype.hasPointerCapture ??= () => false;
 HTMLElement.prototype.setPointerCapture ??= () => {};
 HTMLElement.prototype.releasePointerCapture ??= () => {};
 document.elementFromPoint ??= () => null;
-URL.createObjectURL ??= (blob: Blob) => `blob:${(blob as File).name ?? "file"}`;
+// Vitest (5.1) has one, but it cannot read a Blob from jsdom 31.3.
+URL.createObjectURL = (blob: Blob) => `blob:${(blob as File).name ?? "file"}`;
 URL.revokeObjectURL ??= () => {};
 
 const ORIGIN = window.location.origin;
