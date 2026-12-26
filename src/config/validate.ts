@@ -8,6 +8,7 @@ import {
   parsePathPattern,
   templateError,
 } from "../core/paths.js";
+import { isRole } from "../core/roles.js";
 import { ICON_NAMES, isIconName } from "./icons.js";
 import { isLogoUrl } from "./logo.js";
 import type {
@@ -194,6 +195,7 @@ export function validateConfig(config: VestryConfig) {
     checkComponent(name, component);
 
   checkForms(config.forms);
+  checkCustomPages(config.customPages);
 
   try {
     JSON.stringify(config);
@@ -225,6 +227,31 @@ function checkForms(forms: VestryConfig["forms"]) {
     )
       fail(`${what} columns must be a list of field names`);
   }
+}
+
+/** Each custom page has a URL-safe name, a label and modules in the project. */
+function checkCustomPages(pages: VestryConfig["customPages"]) {
+  for (const [name, page] of Object.entries(pages ?? {})) {
+    const what = `custom page "${name}"`;
+    if (!/^[a-z][a-z0-9_-]*$/.test(name))
+      fail(
+        `${what}: a page's name must be lowercase letters, digits, "-" and "_", starting with a letter`,
+      );
+    if (typeof page?.label !== "string" || !page.label.trim())
+      fail(`${what} needs a label`);
+    checkIcon(`${what} icon`, page.icon);
+    checkPageModule(`${what} component`, page.component);
+    if (page.api !== undefined) checkPageModule(`${what} api`, page.api);
+    if (page.role !== undefined && !isRole(page.role))
+      fail(`${what} role must be "admin" or "editor"`);
+    if (page.badge && !page.api)
+      fail(`${what} needs an api to answer its badge`);
+  }
+}
+
+function checkPageModule(what: string, file: unknown) {
+  if (typeof file !== "string" || !file || !isSafeRepoPath(file))
+    fail(`${what} must be a path in the project, such as src/admin/page.tsx`);
 }
 
 /**

@@ -11,7 +11,11 @@ import type { BuildIndex } from "./core/index-types.js";
 import { buildIndex } from "./integration/build-index.js";
 import { formatterModule } from "./integration/formatter.js";
 import { logoModule } from "./integration/logo.js";
-import { nodeToFetchHandler } from "./integration/dev-middleware.js";
+import { isPageReact, pageModules } from "./integration/custom-pages.js";
+import {
+  nodeToFetchHandler,
+  withDevUser,
+} from "./integration/dev-middleware.js";
 import { LocalSource } from "./core/sources/local.js";
 import { consoleMailer } from "./core/mail.js";
 import { clientDependencies } from "./integration/client-deps.js";
@@ -47,6 +51,8 @@ const VIRTUAL = {
   runtime: "virtual:vestry/runtime",
   formatter: "virtual:vestry/formatter",
   logo: "virtual:vestry/logo",
+  customPages: "virtual:vestry/custom-pages",
+  customPageHandlers: "virtual:vestry/custom-page-handlers",
 } as const;
 
 export default function vestry(
@@ -89,7 +95,11 @@ export default function vestry(
 
         const plugin: VitePlugin = {
           name: "vestry",
-          resolveId(id) {
+          resolveId(id, importer) {
+            if (isPageReact(root, config, id, importer))
+              return this.resolve(id, fileURLToPath(import.meta.url), {
+                skipSelf: true,
+              });
             if (
               Object.values(VIRTUAL).includes(
                 id as (typeof VIRTUAL)[keyof typeof VIRTUAL],
@@ -104,6 +114,7 @@ export default function vestry(
               config,
               basePath,
               root,
+              isDev,
               index: isDev ? null : getIndex,
             });
           },
@@ -128,7 +139,12 @@ export default function vestry(
                 req.url !== api.apiPrefix
               )
                 return next();
-              void handler(req, res, next);
+              // A custom page's requests go on to the site's own server
+              // (the API route), where its bindings are, once it's known
+              // who is asking.
+              if (req.url.startsWith(`${api.apiPrefix}/pages/`))
+                void withDevUser(api.currentUser)(req, res, next);
+              else void handler(req, res, next);
             });
             logger.info(
               `Control panel at ${basePath} (${modeDescription(mode, config)})`,
@@ -141,6 +157,9 @@ export default function vestry(
             plugins: [plugin],
             optimizeDeps: {
               include: clientDependencies.map((dep) => `vestrycms > ${dep}`),
+              // Custom pages import the panel's building blocks by name. A
+              // pre-bundled copy would have contexts of its own.
+              exclude: ["vestrycms/panel"],
             },
           },
         });
@@ -190,11 +209,13 @@ async function virtualModule(
     config,
     basePath,
     root,
+    isDev,
     index,
   }: {
     config: VestryConfig;
     basePath: string;
     root: string;
+    isDev: boolean;
     /** Builds the index; null in dev. */
     index: (() => Promise<BuildIndex>) | null;
   },
@@ -203,9 +224,13 @@ async function virtualModule(
     case VIRTUAL.config:
       return `export default ${JSON.stringify(config)};`;
     case VIRTUAL.runtime:
-      return `export const basePath = ${JSON.stringify(basePath)};\nexport const name = ${JSON.stringify(config.name ?? "Vestry")};`;
+      return `export const basePath = ${JSON.stringify(basePath)};\nexport const name = ${JSON.stringify(config.name ?? "Vestry")};\nexport const devProxy = ${isDev};`;
     case VIRTUAL.formatter:
       return formatterModule(root, config.format);
+    case VIRTUAL.customPages:
+      return pageModules(root, config, "component");
+    case VIRTUAL.customPageHandlers:
+      return pageModules(root, config, "api");
     case VIRTUAL.logo:
       return logoModule(root, config.logo);
     case VIRTUAL.index:

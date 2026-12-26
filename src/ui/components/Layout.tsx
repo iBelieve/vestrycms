@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   ChartLine,
   ChevronLeft,
@@ -27,6 +28,7 @@ import { Menu } from "./ui.js";
 import { logoUrls, type LogoUrls } from "../lib/logo.js";
 import { VestryMark } from "./VestryMark.js";
 import { cx } from "../lib/utils.js";
+import { mayOpenPage } from "../../core/custom-pages.js";
 import type { ClientConfig, PublicUser } from "../api.js";
 import type { NavigationGroup, VestryConfig } from "../../config/types.js";
 
@@ -83,6 +85,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="v-shell">
         <Sidebar
           config={config}
+          user={client.user}
           showUsers={client.auth && client.user?.role === "admin"}
           open={nav.open}
           sidebarRef={nav.sidebarRef}
@@ -281,11 +284,13 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
 
 function Sidebar({
   config,
+  user,
   showUsers,
   open,
   sidebarRef,
 }: {
   config: VestryConfig;
+  user: PublicUser | null;
   showUsers: boolean;
   /** The drawer is open (narrow screens only). */
   open: boolean;
@@ -308,15 +313,16 @@ function Sidebar({
             </NavLink>
           )}
         </div>
-        {navGroups(config).map((g) => (
+        {navGroups(config, user).map((g) => (
           <div key={g.label} className="v-nav__group">
             <h3 className="v-nav__heading">{g.label}</h3>
             {g.items.map((ref) => {
               const item = navItem(config, ref);
-              if (!item) return null;
+              if (!item || !mayFollow(config, ref, user)) return null;
               return (
                 <NavLink key={ref} to={item.to} className={navLinkClass}>
                   <Icon name={item.icon} /> {item.label}
+                  {item.badge && <PageBadge page={item.badge} />}
                 </NavLink>
               );
             })}
@@ -345,41 +351,82 @@ function Sidebar({
   );
 }
 
-type NavKind = "collections" | "singletons" | "assets";
+/** How many things wait on a custom page (the `count` its API's `badge` answers). */
+function PageBadge({ page }: { page: string }) {
+  const { api } = useVestry();
+  const { data } = useQuery({
+    queryKey: ["pages", page, "badge"],
+    queryFn: () => api.page<{ count: number }>(page, "badge"),
+    refetchInterval: 60_000,
+  });
+  if (!data?.count) return null;
+  // The space keeps a screen reader from running the label into the count.
+  return (
+    <>
+      {" "}
+      <span className="v-nav__badge">{data.count}</span>
+    </>
+  );
+}
+
+type NavKind = "collections" | "singletons" | "assets" | "customPages";
 
 /** The sidebar's sections, in order, with each one's default label and icon. */
 const NAV_KINDS: { kind: NavKind; label: string; icon: string }[] = [
   { kind: "collections", label: "Collections", icon: "files" },
   { kind: "singletons", label: "Globals", icon: "settings-2" },
   { kind: "assets", label: "Assets", icon: "image" },
+  { kind: "customPages", label: "Tools", icon: "app-window" },
 ];
 
 /**
  * `config.navigation`, or by default one group per kind of content that the
- * config has, listing all of it.
+ * config has, listing all of it. Custom pages that `navigation` doesn't name
+ * follow it, so that none goes missing.
  */
-function navGroups(config: VestryConfig): NavigationGroup[] {
-  if (config.navigation) return config.navigation;
-  return NAV_KINDS.map(({ kind, label }) => ({
+function navGroups(
+  config: VestryConfig,
+  user: PublicUser | null,
+): NavigationGroup[] {
+  const placed = new Set(config.navigation?.flatMap((g) => g.items));
+  const rest = NAV_KINDS.filter(
+    ({ kind }) => !config.navigation || kind === "customPages",
+  ).map(({ kind, label }) => ({
     label,
-    items: Object.keys(config[kind] ?? {}).map((k) => `${kind}.${k}`),
-  })).filter((g) => g.items.length > 0);
+    items: Object.keys(config[kind] ?? {})
+      .map((k) => `${kind}.${k}`)
+      .filter((ref) => !placed.has(ref)),
+  }));
+  return [...(config.navigation ?? []), ...rest].filter((g) =>
+    g.items.some((ref) => mayFollow(config, ref, user)),
+  );
+}
+
+/** Whether a navigation item is one the user may open. */
+function mayFollow(
+  config: VestryConfig,
+  ref: string,
+  user: PublicUser | null,
+): boolean {
+  const [kind, key] = ref.split(".");
+  const page = kind === "customPages" ? config.customPages?.[key] : undefined;
+  return !page || (user !== null && mayOpenPage(page, user));
 }
 
 /** The link for a `kind.key` navigation item, or null when it names nothing. */
 function navItem(
   config: VestryConfig,
   ref: string,
-): { to: string; label: string; icon: string } | null {
+): { to: string; label: string; icon: string; badge?: string } | null {
   const [kind, key] = ref.split(".");
   const meta = NAV_KINDS.find((k) => k.kind === kind);
   const target = meta && config[meta.kind]?.[key];
   if (!meta || !target) return null;
-  return {
-    to: `/${meta.kind}/${key}`,
-    label: target.label,
-    icon: target.icon ?? meta.icon,
-  };
+  const link = { label: target.label, icon: target.icon ?? meta.icon };
+  if (meta.kind !== "customPages")
+    return { ...link, to: `/${meta.kind}/${key}` };
+  const { badge } = config.customPages![key];
+  return { ...link, to: `/pages/${key}`, badge: badge ? key : undefined };
 }
 
 export function TopBar({

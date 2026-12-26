@@ -8,6 +8,8 @@
  * expressed as small templates or declarative options instead.
  */
 
+import type { Role } from "../core/roles.js";
+
 export type FieldType =
   | "text"
   | "textarea"
@@ -533,7 +535,7 @@ export interface AssetContainerConfig {
 
 export interface NavigationGroup {
   label: string;
-  /** Collection, singleton or asset container keys, prefixed: `collections.sermons`, `singletons.site`, `assets.images`. */
+  /** Collection, singleton, asset container or custom page keys, prefixed: `collections.sermons`, `singletons.site`, `assets.images`, `customPages.orders`. */
   items: string[];
 }
 
@@ -633,6 +635,38 @@ export interface FormConfig {
   columns?: string[];
 }
 
+/**
+ * A page of the site's own in the control panel, for work that isn't
+ * content: requests to answer, orders, reports. The site writes it as a
+ * React component with the panel's own building blocks (`vestrycms/panel`).
+ */
+export interface CustomPageConfig {
+  /** Shown in the sidebar and to the page as its title, e.g. "Orders". */
+  label: string;
+  /** Sidebar icon, as for a collection's `icon`; defaults to `app-window`. */
+  icon?: string;
+  /**
+   * The project path of the module whose default export is the page's React
+   * component, e.g. `src/admin/orders/page.tsx`. It answers everything
+   * below `/admin/pages/<key>`, so it can have routes of its own.
+   */
+  component: string;
+  /**
+   * The project path of the module whose default export answers the page's
+   * requests (a `PageHandler`), e.g. `src/admin/orders/api.ts`. It runs on
+   * the server, with the site's own bindings, and only after Vestry has
+   * checked that the user is signed in and has the page's `role`.
+   */
+  api?: string;
+  /** Who may open the page. Defaults to `admin`; `editor` means everyone. */
+  role?: Role;
+  /**
+   * Show a count beside the page in the sidebar, such as requests waiting:
+   * the `count` that the page's `api` answers `GET badge` with.
+   */
+  badge?: boolean;
+}
+
 /** The site's logo for each kind of surface. Give at least one. */
 export interface LogoConfig {
   /**
@@ -720,4 +754,10 @@ export interface VestryConfig {
    * `auth.tablePrefix` before it.
    */
   forms?: Record<string, FormConfig>;
+  /**
+   * Pages of the site's own in the control panel, keyed by the name in
+   * their address. `navigation` places one as `customPages.<key>`; those it
+   * doesn't name are listed after it.
+   */
+  customPages?: Record<string, CustomPageConfig>;
 }

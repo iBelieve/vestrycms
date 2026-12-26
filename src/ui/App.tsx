@@ -20,6 +20,7 @@ import { VestryContext } from "./context.js";
 import { AnalyticsPage } from "./pages/Analytics.js";
 import { AssetsPage } from "./pages/Assets.js";
 import { CollectionListPage } from "./pages/CollectionList.js";
+import { CustomPage } from "./pages/CustomPage.js";
 import { DashboardPage } from "./pages/Dashboard.js";
 import {
   CollectionEntryPage,
@@ -161,6 +162,7 @@ function Root({ basePath, name }: { basePath: string; name: string }) {
                 <Route path="users" element={<UsersPage />} />
                 <Route path="forms/:form" element={<SubmissionsPage />} />
                 <Route path="forms/:form/:id" element={<SubmissionPage />} />
+                <Route path="pages/:page/*" element={<CustomPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Shell>

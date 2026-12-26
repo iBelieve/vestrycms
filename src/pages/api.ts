@@ -2,7 +2,8 @@
 import type { APIRoute } from "astro";
 import config from "virtual:vestry/config";
 import index from "virtual:vestry/index";
-import { basePath } from "virtual:vestry/runtime";
+import handlers from "virtual:vestry/custom-page-handlers";
+import { basePath, devProxy } from "virtual:vestry/runtime";
 import { createApi } from "../core/api.js";
 
 export const prerender = false;
@@ -20,7 +21,14 @@ function readEnv(key: string): string | undefined {
   return fromMeta;
 }
 
-const api = createApi({ config, index, basePath, env: readEnv });
+const api = createApi({
+  config,
+  index,
+  basePath,
+  env: readEnv,
+  pageHandlers: handlers,
+  devProxy,
+});
 
 /**
  * Cloudflare bindings (the D1 database) come from `cloudflare:workers`; the

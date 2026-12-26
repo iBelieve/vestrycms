@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable, pipeline } from "node:stream";
 import type { ReadableStream } from "node:stream/web";
+import { DEV_USER_HEADER } from "../core/custom-pages.js";
+import type { PublicUser } from "../core/roles.js";
 
 /**
  * Bridge a Node HTTP request to the Fetch API handler and write the Response
@@ -20,6 +22,48 @@ export function nodeToFetchHandler(
       next(e);
     }
   };
+}
+
+/**
+ * Lets a request on to the site's own server with the signed-in user in
+ * `DEV_USER_HEADER`, which the API route trusts in dev only: that server
+ * (workerd, say) can't read the dev server's sessions. Whatever the browser
+ * sent under that name is dropped.
+ */
+export function withDevUser(
+  currentUser: (request: Request) => Promise<PublicUser | null>,
+) {
+  return async (
+    req: IncomingMessage,
+    _res: ServerResponse,
+    next: (err?: unknown) => void,
+  ) => {
+    try {
+      const headers = new Headers();
+      if (req.headers.cookie) headers.set("cookie", req.headers.cookie);
+      const url = new URL(req.url ?? "/", originOf(req));
+      const user = await currentUser(new Request(url, { headers }));
+      setHeader(
+        req,
+        DEV_USER_HEADER,
+        user && encodeURIComponent(JSON.stringify(user)),
+      );
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
+}
+
+/** Replaces a request's header, in the raw list some servers read too. */
+function setHeader(req: IncomingMessage, name: string, value: string | null) {
+  delete req.headers[name];
+  const raw = req.rawHeaders;
+  for (let i = raw.length - 2; i >= 0; i -= 2)
+    if (raw[i].toLowerCase() === name) raw.splice(i, 2);
+  if (value === null) return;
+  req.headers[name] = value;
+  raw.push(name, value);
 }
 
 /** A Node request as a Fetch API request. */
