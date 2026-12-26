@@ -58,7 +58,8 @@ describe("sign-in", () => {
 
     // A wrong code, a new code, and a different address.
     const code = screen.getByPlaceholderText<HTMLInputElement>("123456");
-    expect(document.activeElement).toBe(code);
+    // The step focuses it in an effect, which may run after it is shown.
+    await waitFor(() => expect(document.activeElement).toBe(code));
     await user.type(code, "12a3 4567");
     expect(code.value).toBe("123456");
     await user.click(screen.getByRole("button", { name: /Sign in/ }));
