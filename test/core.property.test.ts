@@ -2,7 +2,7 @@
  * Property tests for the path, slug and frontmatter helpers: each pair of
  * functions that writes and reads the same thing must agree.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parseEntry, serializeEntry } from "../src/core/entries.js";
 import {
@@ -40,16 +40,16 @@ const dateArb = fc
   .map((d) => d.toISOString().slice(0, 10));
 
 describe("paths", () => {
-  it("resolves a relative path back to the file", () => {
-    fc.assert(
+  it("resolves a relative path back to the file", async () => {
+    await fc.assert(
       fc.property(dirArb, fileArb, (dir, file) => {
         expect(resolveRelative(dir, relativePath(dir, file))).toBe(file);
       }),
     );
   });
 
-  it("reads the slug back from an entry's path", () => {
-    fc.assert(
+  it("reads the slug back from an entry's path", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(
           "src/content/posts/*.md",
@@ -70,8 +70,8 @@ describe("paths", () => {
 });
 
 describe("slugs", () => {
-  it("slugifies to a safe slug, and only once", () => {
-    fc.assert(
+  it("slugifies to a safe slug, and only once", async () => {
+    await fc.assert(
       fc.property(fc.string({ unit: "grapheme", maxLength: 30 }), (input) => {
         const slug = slugify(input);
         expect(slugify(slug)).toBe(slug);
@@ -80,8 +80,8 @@ describe("slugs", () => {
     );
   });
 
-  it("puts a date in a slug's file name and reads it back", () => {
-    fc.assert(
+  it("puts a date in a slug's file name and reads it back", async () => {
+    await fc.assert(
       fc.property(dirArb, segment, dateArb, (dir, name, date) => {
         const slug = dir ? `${dir}/${name}` : name;
         const dated = slugWithDate(slug, date);
@@ -96,8 +96,8 @@ describe("slugs", () => {
 describe("assets", () => {
   it.each(["relative", "public", "repo"] as const)(
     "reads back a %s reference to a file in the field's directory",
-    (storeAs) => {
-      fc.assert(
+    async (storeAs) => {
+      await fc.assert(
         fc.property(
           fc.constantFrom(
             "public/images",
@@ -124,8 +124,8 @@ describe("assets", () => {
 });
 
 describe("public URLs", () => {
-  it("reads a URL as the public file it names, in any field's directory", () => {
-    fc.assert(
+  it("reads a URL as the public file it names, in any field's directory", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom("public/images", "public/shots", "src/assets/images"),
         fileArb.filter((f) => !/^(src|public)\//.test(f)),
@@ -223,8 +223,8 @@ describe("frontmatter", () => {
 
   it.each(["md", "yaml", "json"] as const)(
     "reads back what a %s entry writes",
-    (format) => {
-      fc.assert(
+    async (format) => {
+      await fc.assert(
         fc.property(
           fc.dictionary(
             fc.constantFrom("title", "date", "tags", "on", "n"),
