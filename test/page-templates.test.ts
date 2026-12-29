@@ -10,14 +10,16 @@ import {
   entryTemplate,
   fields,
 } from "../src/config/index.js";
-import type { CollectionConfig } from "../src/config/types.js";
+import type { BlocksField, CollectionConfig } from "../src/config/types.js";
 import { validateConfig } from "../src/config/validate.js";
 import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
 import { buildIndex } from "../src/integration/build-index.js";
 import {
   newEntryData,
+  newEntryShelf,
   removedByTemplate,
+  savedEntryShelf,
   switchTemplate,
   templateOptions,
 } from "../src/ui/pages/entry-template.js";
@@ -62,6 +64,35 @@ describe("entryTemplate", () => {
     );
   });
 
+  it("knows a folder's index page by Astro's id for it", () => {
+    const col = pages({
+      templates: { a: { slugs: ["sermons/index"] } },
+      defaultTemplate: undefined,
+    });
+    expect(entryTemplate(col, "sermons", {})).toBe("a");
+    expect(entryTemplate(col, "sermons/index", {})).toBe("a");
+    expect(entryTemplate(col, "sermons/one", {})).toBeUndefined();
+  });
+
+  it("leaves dots out of slugs, as Astro's ids do", () => {
+    const col = pages({
+      templates: { a: { slugs: ["v1.0"] } },
+      defaultTemplate: undefined,
+    });
+    expect(entryTemplate(col, "v10", {})).toBe("a");
+  });
+
+  it("compares a list's ids as they are, and numbers by name", () => {
+    const col = pages({
+      path: "src/releases.yaml",
+      defaultTemplate: undefined,
+      templates: { a: { slugs: ["1.2"] }, 404: {} },
+    });
+    expect(entryTemplate(col, "1.2", {})).toBe("a");
+    expect(entryTemplate(col, "12", {})).toBeUndefined();
+    expect(entryTemplate(col, "x", { template: 404 })).toBe("404");
+  });
+
   it("gives none for a name that isn't a choice", () => {
     for (const template of ["home", "gone", "constructor", 3])
       expect(entryTemplate(pages(), "about", { template })).toBe(undefined);
@@ -99,7 +130,17 @@ describe("switchTemplate", () => {
     entry: State,
     ...names: (string | undefined)[]
   ): State {
-    let now: ReturnType<typeof switchTemplate> = { state: entry, shelf: {} };
+    return visit(col, entry, ...names).state;
+  }
+  function visit(
+    col: CollectionConfig,
+    entry: State,
+    ...names: (string | undefined)[]
+  ) {
+    let now: ReturnType<typeof switchTemplate> = {
+      state: entry,
+      shelf: savedEntryShelf(col, entry),
+    };
     for (const to of names)
       now = switchTemplate({
         col,
@@ -108,7 +149,12 @@ describe("switchTemplate", () => {
         saved: entry,
         filePath: "src/pages/about.md",
       });
-    return now.state;
+    return now;
+  }
+  /** What saving would leave out after those switches. */
+  function removed(col: CollectionConfig, entry: State, ...names: string[]) {
+    const { state, shelf } = visit(col, entry, ...names);
+    return removedByTemplate(col, entry, state, shelf);
   }
   const only = (templates: CollectionConfig["templates"]) =>
     pages({ defaultTemplate: undefined, templates });
@@ -121,12 +167,11 @@ describe("switchTemplate", () => {
   });
 
   it("drops a value of another type, and the body where there is none", () => {
-    const state = through(pages(), saved, "team");
-    expect(state).toEqual({
+    expect(through(pages(), saved, "team")).toEqual({
       data: { title: "About", extra: 1, layout: "grid", template: "team" },
       body: "",
     });
-    expect(removedByTemplate(pages(), saved, state.data)).toEqual([
+    expect(removed(pages(), saved, "team")).toEqual([
       "Banner",
       "Lead",
       "Content",
@@ -143,7 +188,9 @@ describe("switchTemplate", () => {
       "standard",
     );
     expect(JSON.stringify(state)).toBe(JSON.stringify(saved));
-    expect(removedByTemplate(pages(), saved, state.data)).toEqual([]);
+    expect(
+      removed(pages(), saved, "team", "article", "team", "standard"),
+    ).toEqual([]);
   });
 
   it("gives back a value whose key another template uses for another type", () => {
@@ -165,6 +212,254 @@ describe("switchTemplate", () => {
     const entry = { data: { template: "a", x: "ann" }, body: "" };
     expect(through(col, entry, "b").data).toEqual({ template: "b" });
     expect(through(col, entry, "b", "a")).toEqual(entry);
+  });
+
+  it("keeps the latest edit, whichever template it was made under", () => {
+    const col = only({
+      a: { schema: { lead: fields.text() } },
+      b: { schema: { lead: fields.text() } },
+      n: { body: false },
+    });
+    const args = { col, filePath: "src/pages/about.md" };
+    const entry = { data: { template: "a", lead: "one" }, body: "one" };
+    let now = switchTemplate({
+      ...args,
+      state: entry,
+      shelf: savedEntryShelf(col, entry),
+      to: "b",
+      saved: entry,
+    });
+    const edited = { data: { template: "b", lead: "two" }, body: "two" };
+    now = switchTemplate({
+      ...args,
+      ...now,
+      state: edited,
+      to: "n",
+      saved: edited,
+    });
+    now = switchTemplate({ ...args, ...now, to: "a", saved: edited });
+    expect(now.state).toEqual({
+      data: { template: "a", lead: "two" },
+      body: "two",
+    });
+  });
+
+  it("keeps a toggle off, and says so when it would come back on", () => {
+    const on = { showNav: fields.boolean({ default: true }) };
+    const col = only({ a: { schema: on }, b: {}, c: { schema: on } });
+    const entry = { data: { template: "a", showNav: false }, body: "" };
+    expect(removed(col, entry, "b")).toEqual(["Show Nav"]);
+    expect(through(col, entry, "b", "c").data.showNav).toBe(false);
+  });
+
+  it("gives a new entry the chosen template's defaults, but keeps edits", () => {
+    const col = pages({
+      defaultTemplate: "a",
+      templates: {
+        a: { schema: { nav: fields.boolean(), lead: fields.text() } },
+        b: {
+          schema: {
+            nav: fields.boolean({ default: true }),
+            lead: fields.text({ default: "Hello" }),
+          },
+        },
+      },
+    });
+    const state = { data: newEntryData(col), body: "" };
+    const args = {
+      col,
+      shelf: newEntryShelf(col),
+      to: "b",
+      saved: state,
+      filePath: "",
+    };
+    expect(switchTemplate({ ...args, state }).state.data).toEqual({
+      template: "b",
+      nav: true,
+      lead: "Hello",
+    });
+    const edited = { data: { ...state.data, lead: "Mine" }, body: "" };
+    expect(switchTemplate({ ...args, state: edited }).state.data).toEqual({
+      template: "b",
+      nav: true,
+      lead: "Mine",
+    });
+  });
+
+  it("doesn't take a previewed template's default for an edit", () => {
+    const layout = (...values: string[]) =>
+      fields.select({
+        options: values.map((value) => ({ label: value, value })),
+      });
+    const col = only({
+      a: { schema: { layout: layout("wide", "plain") } },
+      b: { schema: { layout: layout("plain", "grid") } },
+    });
+    const entry = { data: { template: "a", layout: "wide" }, body: "" };
+    expect(through(col, entry, "b").data.layout).toBe("plain");
+    expect(through(col, entry, "b", "a")).toEqual(entry);
+  });
+
+  it("treats a template named by a number like any other", () => {
+    const x = { x: fields.text() };
+    const col = only({ b: { schema: x }, 2024: { schema: x }, n: {} });
+    const entry = { data: { template: "b", x: "old" }, body: "" };
+    const first = visit(col, entry, "2024");
+    const args = { col, saved: entry, filePath: "" };
+    const edited = {
+      data: { ...first.state.data, x: "new" },
+      body: "",
+    };
+    const next = switchTemplate({
+      ...args,
+      state: edited,
+      shelf: first.shelf,
+      to: "n",
+    });
+    expect(
+      switchTemplate({ ...args, ...next, to: "b" }).state.data,
+    ).toMatchObject({ x: "new" });
+  });
+
+  it("carries an object only if both templates have a field for all it holds", () => {
+    const text = fields.text();
+    const col = only({
+      a: { schema: { hero: fields.object({ h: text, image: text }) } },
+      b: { schema: { hero: fields.object({ h: text }) } },
+    });
+    const entry = (template: string, hero: object) => ({
+      data: { template, hero },
+      body: "",
+    });
+    const plain = entry("a", { h: "Hi" });
+    expect(through(col, plain, "b").data.hero).toEqual({ h: "Hi" });
+    for (const [from, to] of ["ab", "ba"]) {
+      const full = entry(from, { h: "Hi", image: "x.png" });
+      expect(through(col, full, to).data.hero).not.toHaveProperty("image");
+      expect(removed(col, full, to)).toEqual(["Hero"]);
+      expect(through(col, full, to, from)).toEqual(full);
+    }
+  });
+
+  it("goes back to the saved values from a draft of another template", () => {
+    const col = only({
+      a: { schema: { x: fields.text() } },
+      b: { body: false },
+    });
+    const saved = { data: { template: "a", x: "hello" }, body: "Text" };
+    const { state } = switchTemplate({
+      col,
+      state: { data: { template: "b" }, body: "" },
+      shelf: savedEntryShelf(col, saved),
+      to: "a",
+      saved,
+      filePath: "",
+    });
+    expect(state).toEqual(saved);
+  });
+
+  it("doesn't list what saving keeps", () => {
+    const col = only({
+      a: { body: false },
+      b: { schema: { offer: fields.text() } },
+    });
+    const entry = { data: { template: "a", offer: "stray" }, body: "Hidden" };
+    expect(through(col, entry, "b", "a")).toEqual(entry);
+    expect(removed(col, entry, "b", "a")).toEqual([]);
+  });
+
+  it("carries dates and times only in the same form", () => {
+    const col = only({
+      a: {
+        schema: {
+          at: fields.datetime({ storage: "iso" }),
+          on: fields.date({ time: "optional" }),
+        },
+      },
+      b: { schema: { at: fields.datetime(), on: fields.date() } },
+    });
+    const entry = (on: string) => ({
+      data: { template: "a", at: "2026-06-14T14:00:00.000Z", on },
+      body: "",
+    });
+    expect(through(col, entry("2026-06-14T10:00"), "b").data).toEqual({
+      template: "b",
+    });
+    expect(through(col, entry("2026-06-14"), "b").data).toEqual({
+      template: "b",
+      on: "2026-06-14",
+    });
+  });
+
+  it("lists what was typed since the last save", () => {
+    const col = only({
+      a: { schema: { lead: fields.text() } },
+      n: { body: false },
+    });
+    const blank = { data: { template: "a" }, body: "" };
+    const typed = { data: { template: "a", lead: "New" }, body: "Text" };
+    const { state, shelf } = switchTemplate({
+      col,
+      state: typed,
+      shelf: savedEntryShelf(col, blank),
+      to: "n",
+      saved: blank,
+      filePath: "",
+    });
+    expect(removedByTemplate(col, blank, state, shelf)).toEqual([
+      "Lead",
+      "Content",
+    ]);
+  });
+
+  it("takes a value left in the file only if the field can show it", () => {
+    const options = [{ label: "One", value: "one" }];
+    const col = only({
+      b: {
+        schema: {
+          hero: fields.image({ directory: "src/assets" }),
+          kind: fields.select({ options }),
+          kinds: fields.multiselect({ options }),
+          rows: fields.array(fields.object({ n: fields.number() })),
+          nav: fields.tree({ fields: { name: fields.text() } }),
+          spot: fields.focalPoint({ image: "hero" }),
+          any: fields.json(),
+          parts: fields.blocks({
+            types: { quote: { fields: { text: fields.text() } } },
+          }),
+        },
+      },
+    });
+    const good = {
+      kind: "one",
+      kinds: ["one"],
+      rows: [{ n: 1 }],
+      nav: [{ name: "a", children: [{ name: "b" }] }],
+      spot: { x: 1, y: 2 },
+      any: [1],
+      parts: [{ type: "quote", text: "Hi" }],
+    };
+    const bad = {
+      hero: { image: "a.png" },
+      kind: "two",
+      kinds: "one",
+      rows: [{ n: "1" }],
+      nav: [{ name: "a", children: [3] }],
+      spot: 4,
+      parts: [{ type: "gone" }],
+    };
+    const old = (data: object) => ({
+      data: { template: "old", ...data },
+      body: "",
+    });
+    expect(through(col, old(good), "b").data).toMatchObject(good);
+    expect(removed(col, old(good), "b")).toEqual([]);
+    expect(through(col, old(bad), "b").data).toEqual({
+      template: "b",
+      kind: "one",
+    });
+    expect(removed(col, old(bad), "b")).toHaveLength(7);
+    expect(through(col, old(bad), "b", "old")).toEqual(old(bad));
   });
 
   it("never loses a key the entry's own template doesn't describe", () => {
@@ -217,7 +512,7 @@ describe("switchTemplate", () => {
     const grid = { data: { template: "a", layout: "grid" }, body: "" };
     const state = through(col, grid, "b");
     expect(state.data.layout).toBe("wide");
-    expect(removedByTemplate(col, grid, state.data)).toEqual(["Layout"]);
+    expect(removed(col, grid, "b")).toEqual(["Layout"]);
     const list = { data: { template: "a", layout: "list" }, body: "" };
     expect(through(col, list, "b").data.layout).toBe("list");
     const rows = { data: { template: "c", rows: [{ kind: "x" }] }, body: "" };
@@ -237,6 +532,31 @@ describe("switchTemplate", () => {
     });
     expect(through(col, entry({ name: "y" }), "b").data).toHaveProperty("nav");
     expect(through(col, entry({ n: 1 }), "b").data).not.toHaveProperty("nav");
+  });
+
+  it("carries mixed blocks whose kinds fit", () => {
+    const text = { fields: { text: fields.text() } };
+    const list = (types: BlocksField["types"], typeKey?: string) => ({
+      schema: { sections: fields.blocks({ types, typeKey }) },
+    });
+    const col = only({
+      a: list({ quote: text, stat: { fields: { n: fields.number() } } }),
+      b: list({ quote: text, stat: text }),
+      c: list({ quote: text }, "kind"),
+    });
+    const entry = (...sections: object[]) => ({
+      data: { template: "a", sections },
+      body: "",
+    });
+    const quote = { type: "quote", text: "Hi" };
+    const kept = (to: string, ...sections: object[]) =>
+      through(col, entry(...sections), to).data.sections;
+    expect(kept("b", quote)).toEqual([quote]);
+    expect(kept("b", quote, { type: "stat", n: 1 })).toBeUndefined();
+    expect(kept("c", quote)).toBeUndefined();
+    const both = entry(quote, { type: "stat", n: 1 });
+    expect(removed(col, both, "b")).toEqual(["Sections"]);
+    expect(through(col, both, "b", "a")).toEqual(both);
   });
 
   it("can leave a template that no longer exists, for none", () => {
@@ -416,6 +736,11 @@ describe("the config check", () => {
       "an unknown component",
       only({ body: { components: ["Nope"] } }),
       /unknown component "Nope"/,
+    ],
+    [
+      "a block with no fields",
+      only({ schema: { parts: { type: "blocks", types: { quote: {} } } } }),
+      /template "a": "parts" block type "quote" needs fields/,
     ],
     ["no slugs", only({ slugs: [] }), /no entry could use it/],
     ["a bad slug", only({ slugs: ["../x"] }), /not a slug/],

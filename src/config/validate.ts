@@ -11,7 +11,7 @@ import {
 import { blockTypeKey, innerFields } from "../core/values.js";
 import { ICON_NAMES, isIconName } from "./icons.js";
 import { isLogoUrl } from "./logo.js";
-import { applyTemplate, collectionSchemas, templateKey } from "./templates.js";
+import { applyTemplate, pageSlug, templateKey } from "./templates.js";
 import type {
   BlocksField,
   CollectionConfig,
@@ -393,7 +393,7 @@ function checkCollection(
   if (!col.path) fail(`${what} needs a path`);
   checkIcon(`${what} icon`, col.icon);
   checkBody(config, what, col.body);
-  for (const schema of collectionSchemas(col)) checkBlocks(what, schema);
+  checkBlocks(what, col.schema);
   checkFilenameDates(what, col.schema, !parsePathPattern(col.path).single);
   checkDateDefaults(what, col.schema);
   checkEntryFields(what, col);
@@ -472,6 +472,7 @@ function checkTemplateSchema(
   name: string,
   schema: Schema,
 ) {
+  checkBlocks(where, schema);
   for (const key of Object.keys(schema)) {
     if (Object.hasOwn(col.schema, key))
       fail(
@@ -516,10 +517,10 @@ function checkTemplateSlugs(
       `${where} has slugs: [], so no entry could use it; name an entry or remove slugs`,
     );
   for (const slug of template.slugs) {
-    const other = taken.get(slug.toLowerCase());
+    const other = taken.get(pageSlug(slug));
     if (other !== undefined && other !== name)
       fail(`${where} is fixed to "${slug}", and so is template "${other}"`);
-    taken.set(slug.toLowerCase(), name);
+    taken.set(pageSlug(slug), name);
   }
 }
 

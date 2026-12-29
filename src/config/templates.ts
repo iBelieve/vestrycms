@@ -9,15 +9,31 @@ import type { CollectionConfig, EntryTemplate, Schema } from "./types.js";
 export const templateKey = (col: CollectionConfig): string =>
   col.templateField ?? "template";
 
-/** The template fixed to `slug`, ignoring case, as reserved slugs do. */
+/**
+ * A slug as Astro's content ids have it, which name a folder's `index` by the
+ * folder alone (`sermons` for `sermons/index`) and leave out dots, ignoring
+ * case. Two slugs that are the same here are the same page.
+ */
+export const pageSlug = (slug: string): string =>
+  slug
+    .toLowerCase()
+    .replace(/\/index$/, "")
+    .replaceAll(".", "");
+
+/** Whether two slugs are the same entry's; a list's ids aren't pages. */
+const isSameEntry = (col: CollectionConfig, a: string, b: string) =>
+  col.path.includes("*")
+    ? pageSlug(a) === pageSlug(b)
+    : a.toLowerCase() === b.toLowerCase();
+
+/** The template fixed to `slug`, or to a slug of the same page. */
 export function fixedTemplate(
   col: CollectionConfig,
   slug: string | null,
 ): string | undefined {
   if (slug === null) return undefined;
-  const s = slug.toLowerCase();
   return Object.entries(col.templates ?? {}).find(([, template]) =>
-    template.slugs?.some((fixed) => fixed.toLowerCase() === s),
+    template.slugs?.some((fixed) => isSameEntry(col, fixed, slug)),
   )?.[0];
 }
 
@@ -32,7 +48,8 @@ export const offeredTemplates = (
  * the one its data names, else the collection's `defaultTemplate`.
  * Undefined when that leaves none, or the data names one that doesn't exist
  * (or is fixed to other entries): the entry then has the shared fields only.
- * A new entry has no slug yet (`null`).
+ * A new entry has no slug yet (`null`). On the site, `slug` can be the id
+ * Astro gives the entry.
  */
 export function entryTemplate(
   col: CollectionConfig,
@@ -45,7 +62,9 @@ export function entryTemplate(
   const saved = data[templateKey(col)];
   if (saved === undefined || saved === null || saved === "")
     return col.defaultTemplate;
-  return offeredTemplates(col).find(([name]) => name === saved)?.[0];
+  // YAML reads an unquoted `404` as a number.
+  const wanted = typeof saved === "number" ? String(saved) : saved;
+  return offeredTemplates(col).find(([name]) => name === wanted)?.[0];
 }
 
 /**

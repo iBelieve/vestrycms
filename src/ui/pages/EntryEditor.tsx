@@ -96,6 +96,8 @@ import {
   newEntryData,
   pickedTemplate,
   removedByTemplate,
+  savedEntryShelf,
+  newEntryShelf,
   type Shelf,
   switchTemplate,
   templateLabel,
@@ -703,7 +705,7 @@ function TemplateField({
   const { doc, template } = form;
   const { data } = doc.state;
   const fixed = fixedTemplate(collection, form.slug);
-  const options = templateOptions(collection, data);
+  const options = templateOptions(collection, doc.savedState.data);
   if (fixed === undefined && !options.length) return null;
   const hint =
     template !== undefined && collection.templates?.[template]?.description;
@@ -738,22 +740,27 @@ function TemplateField({
         </select>
       )}
       {hint && <div className="v-field__hint">{hint}</div>}
-      {fixed === undefined && !form.isNew && (
+      {fixed === undefined && (
         <RemovedNote
-          removed={removedByTemplate(collection, doc.savedState, data)}
+          removed={removedByTemplate(
+            collection,
+            doc.savedState,
+            doc.state,
+            doc.shelf,
+          )}
         />
       )}
     </div>
   );
 }
 
-/** What saving with the template now chosen takes out of the file. */
+/** What saving with the template now chosen loses. */
 function RemovedNote({ removed }: { removed: string[] }) {
   if (!removed.length) return null;
   return (
     <div style={{ marginTop: 10 }}>
       <Alert kind="info">
-        Saving removes what this template has no place for:{" "}
+        Saving leaves out what this template has no place for:{" "}
         <strong>{removed.join(", ")}</strong>. To keep it, switch back before
         you save.
       </Alert>
@@ -874,14 +881,17 @@ function useDocument(
       ? { data: entry.data, body: entry.body }
       : { data: newData(kind, col), body: "" },
   );
-  // What switching templates took out, for switching back.
-  const shelf = useRef<Shelf>({});
+
   const [form, setForm] = useState<Form>(() => ({
     state: {
       data: draft?.data ?? initial.data,
       body: draft?.body ?? initial.body,
     },
     uploads: draft?.uploads ?? {},
+    shelf:
+      kind === "collection" && !entry
+        ? newEntryShelf(col)
+        : savedEntryShelf(col, initial),
   }));
   // The form as it stands, kept here too so that a save finishing reads
   // every change, including one made since the last render.
@@ -917,13 +927,12 @@ function useDocument(
       const switched = switchTemplate({
         col,
         state: f.state,
-        shelf: shelf.current,
+        shelf: f.shelf,
         to,
         saved: initial,
         filePath: entry?.path ?? "",
       });
-      shelf.current = switched.shelf;
-      return { ...f, state: switched.state };
+      return { ...f, ...switched };
     });
   const setBody = useCallback(
     (body: string) => change((f) => ({ ...f, state: { ...f.state, body } })),
@@ -947,7 +956,12 @@ function useDocument(
     setSha(newSha);
     setInitial({ data, body: sent.state.body });
     change((f) => ({
-      state: f.state.data === sent.state.data ? { ...f.state, data } : f.state,
+      ...(f.state.data === sent.state.data
+        ? {
+            state: { ...f.state, data },
+            shelf: savedEntryShelf(col, { data, body: sent.state.body }),
+          }
+        : { state: f.state, shelf: f.shelf }),
       uploads: unsent(f.uploads, sent),
     }));
   };
@@ -971,6 +985,7 @@ function useDocument(
     savedState: initial,
     dirty: !deepEqual(form.state, initial),
     uploads: form.uploads,
+    shelf: form.shelf,
     sha,
     setData,
     setTemplate,
@@ -989,15 +1004,20 @@ const newData = (kind: Kind, col: Entry) =>
 interface Form {
   state: EditorState;
   uploads: Record<string, PendingUpload>;
+  /** What switching templates took out, for switching back. */
+  shelf: Shelf;
 }
 
 /** What a save sent: the form as it stood, and what the slug box held. */
-interface Sent extends Form {
+interface Sent extends Omit<Form, "shelf"> {
   typed: string;
 }
 
 /** The uploads in `uploads` that `sent` did not send. */
-const unsent = (uploads: Record<string, PendingUpload>, sent: Form) =>
+const unsent = (
+  uploads: Record<string, PendingUpload>,
+  sent: Pick<Form, "uploads">,
+) =>
   Object.fromEntries(
     Object.entries(uploads).filter(([path, u]) => sent.uploads[path] !== u),
   );

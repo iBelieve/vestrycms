@@ -223,7 +223,7 @@ Routes injected into the site:
 
 - `/admin/[...path]` – the control panel shell (on-demand, no auth needed to
   load the shell; data comes from the API).
-- `/admin/api/[...path]` – JSON API. `config`, `status`, `deploys`, `dashboard`, `analytics?period=`, `collections/:key`,
+- `/admin/api/[...path]` – JSON API (builds only; see [Dev vs production](#dev-vs-production)). `config`, `status`, `deploys`, `dashboard`, `analytics?period=`, `collections/:key`,
   `collections/:key/entries/:slug`, `collections/:key/references?slug=`,
   `singletons/:key`, `assets/:container?dir=` (`&all=1` for every file below it),
   `file?path=`, `users` (admins), and `auth/*` (Better Auth's routes).
@@ -247,7 +247,9 @@ With the Cloudflare adapter, on-demand routes run inside workerd even in
 `astro dev`, where Node's `fs` is unavailable. The integration therefore
 serves the API from a Vite dev-server middleware (Node) in development, and
 from the injected Astro endpoint in production. Both call the same
-`createApi()`.
+`createApi()`. The middleware runs before the Cloudflare plugin's, so
+`/admin/*` can be in `assets.run_worker_first`, and dev doesn't inject the
+endpoint.
 
 ### Editing model
 
@@ -460,11 +462,12 @@ and a date kept in the file name need shared fields. `columns` can list
 `"template"` to show each entry's template.
 
 Switching an entry's template keeps every value that fits the new template:
-one it has a field of the same key and type for, which offers the option
-chosen if it is a select. The old template's other fields, and the body if
-the new template has none, leave the file when the entry is saved: the editor
-lists them first, and switching back before leaving the page restores them.
-Keys that the entry's template has no field for always stay.
+one it has a field of the same key and type for. A select must offer the
+option chosen, and an object, or a list's items, can't hold anything that only
+one of the templates has a field for. The old template's other fields, and the
+body if the new template has none, leave the file when the entry is saved. The
+editor lists them first, and switching back before saving restores them. A key
+that neither template has a field for always stays.
 
 Vestry decides which fields to show; the site still picks the component that
 renders the page. `entryTemplate`, from `vestrycms/config`, gives the name

@@ -2,7 +2,8 @@
 /** Choosing, switching and showing entries' templates in the control panel. */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import type { Editor } from "@tiptap/core";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { openPanel } from "./harness.js";
@@ -63,10 +64,10 @@ describe("page templates", () => {
     ]);
     fireEvent.change(picker(), { target: { value: "landing" } });
     expect(screen.queryByLabelText(/Lead/)).toBeNull();
-    expect(screen.getByText(/Saving removes/).textContent).toContain("Lead");
+    expect(screen.getByText(/Saving leaves out/).textContent).toContain("Lead");
 
     fireEvent.change(picker(), { target: { value: "standard" } });
-    expect(screen.queryByText(/Saving removes/)).toBeNull();
+    expect(screen.queryByText(/Saving leaves out/)).toBeNull();
     expect(screen.queryByText("Unsaved changes")).toBeNull();
     expect(screen.getByDisplayValue("Hello")).toBeTruthy();
 
@@ -80,7 +81,7 @@ describe("page templates", () => {
     expect(await read(root, "src/pages/about.md")).toBe(
       "---\ntitle: About\ntemplate: landing\noffer: Free\n---\n",
     );
-    expect(screen.queryByText(/Saving removes/)).toBeNull();
+    expect(screen.queryByText(/Saving leaves out/)).toBeNull();
   });
 
   it("creates an entry with the template chosen for it", async () => {
@@ -132,9 +133,21 @@ describe("page templates", () => {
     await screen.findByText("Long text.");
     fireEvent.change(picker(), { target: { value: "landing" } });
     expect(screen.queryByText("Long text.")).toBeNull();
-    expect(screen.getByText(/Saving removes/).textContent).toContain("Content");
+    expect(screen.getByText(/Saving leaves out/).textContent).toContain(
+      "Content",
+    );
     fireEvent.change(picker(), { target: { value: "standard" } });
     await screen.findByText("Long text.");
     expect(screen.queryByText("Unsaved changes")).toBeNull();
+
+    // What was typed just before the switch comes back too.
+    const { editor } = document.querySelector<HTMLElement & { editor: Editor }>(
+      ".ProseMirror",
+    )!;
+    act(() => void editor.commands.insertContentAt(1, "Very "));
+    fireEvent.blur(editor.view.dom);
+    fireEvent.change(picker(), { target: { value: "landing" } });
+    fireEvent.change(picker(), { target: { value: "standard" } });
+    await screen.findByText("Very Long text.");
   });
 });
