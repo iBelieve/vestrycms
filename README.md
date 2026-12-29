@@ -223,7 +223,7 @@ Routes injected into the site:
 
 - `/admin/[...path]` – the control panel shell (on-demand, no auth needed to
   load the shell; data comes from the API).
-- `/admin/api/[...path]` – JSON API. `config`, `status`, `deploys`, `dashboard`, `analytics?period=`, `collections/:key`,
+- `/admin/api/[...path]` – JSON API (builds only; see [Dev vs production](#dev-vs-production)). `config`, `status`, `deploys`, `dashboard`, `analytics?period=`, `collections/:key`,
   `collections/:key/entries/:slug`, `collections/:key/references?slug=`,
   `singletons/:key`, `assets/:container?dir=` (`&all=1` for every file below it),
   `file?path=`, `users` (admins), and `auth/*` (Better Auth's routes).
@@ -247,7 +247,9 @@ With the Cloudflare adapter, on-demand routes run inside workerd even in
 `astro dev`, where Node's `fs` is unavailable. The integration therefore
 serves the API from a Vite dev-server middleware (Node) in development, and
 from the injected Astro endpoint in production. Both call the same
-`createApi()`.
+`createApi()`. The middleware runs before the Cloudflare plugin's, so
+`/admin/*` can be in `assets.run_worker_first`, and dev doesn't inject the
+endpoint.
 
 ### Editing model
 

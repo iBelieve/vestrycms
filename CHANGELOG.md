@@ -28,6 +28,15 @@ while Vestry is below 1.0, a minor version may change behaviour.
 - Code blocks in TypeScript, CSS, HTML and GraphQL in Markdown and MDX are
   formatted too, as `prettier --write` formats them.
 
+### Fixed
+
+- **`astro dev` with `/admin/*` in `run_worker_first`.** The Cloudflare
+  adapter sent the control panel's API requests to the Worker, which
+  answered that Vestry isn't configured. The dev server now answers them
+  first.
+- **The first `astro dev` with the Cloudflare adapter** no longer crashes
+  when Vite's dependency cache is empty.
+
 ## 0.9.0
 
 ### Added
