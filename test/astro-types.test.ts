@@ -44,6 +44,21 @@ describe("entry data types", () => {
     }>();
   });
 
+  it("always has a list", () => {
+    const data = dataOf({
+      list: fields.array(fields.text()),
+      optional: fields.array(fields.text(), { required: false }),
+      kinds: fields.multiselect({ options: [{ label: "A", value: "a" }] }),
+      copied: { ...fields.array(fields.text()), label: "Copied" },
+    });
+    expectTypeOf(data).toEqualTypeOf<{
+      list: string[];
+      optional: string[];
+      kinds: "a"[];
+      copied: string[];
+    }>();
+  });
+
   it("does not trust a required it cannot read", () => {
     const text = (options: { required?: boolean } = {}) => fields.text(options);
     expectTypeOf(dataOf({ a: text({ required: true }) })).toEqualTypeOf<{
@@ -180,11 +195,11 @@ describe("entry data types", () => {
     expectTypeOf<typeof data.options>().toEqualTypeOf<{
       a?: number | undefined;
     }>();
-    expectTypeOf<typeof data.table>().toEqualTypeOf<string[][] | undefined>();
+    expectTypeOf<typeof data.table>().toEqualTypeOf<string[][]>();
     expectTypeOf<typeof data.links>().toEqualTypeOf<Link[]>();
     type Node = (typeof data.menu)[number];
     expectTypeOf<Node["title"]>().toEqualTypeOf<string>();
-    expectTypeOf<Node["items"]>().toEqualTypeOf<Node[] | undefined>();
+    expectTypeOf<Node["items"]>().toEqualTypeOf<Node[]>();
   });
 
   it("tells mixed blocks apart by their type", () => {
@@ -206,7 +221,7 @@ describe("entry data types", () => {
         | { type: "heading"; text: string }
         | { type: "count"; text?: number | undefined }
       )[];
-      keyed?: { _type: "spacer" }[] | undefined;
+      keyed: { _type: "spacer" }[];
     }>();
     fields.blocks({
       types: {
@@ -306,14 +321,14 @@ describe("entry data types", () => {
       }),
       {
         extend: ({ fields }) => ({
-          tags: fields.tags.transform((tags) => tags ?? []),
+          tags: fields.tags.transform((tags) => tags.join(", ")),
           count: fields.title.transform((title) => title.length),
         }),
       },
     );
     expectTypeOf<Data<typeof content>>().toEqualTypeOf<{
       title: string;
-      tags: string[];
+      tags: string;
       count: number;
     }>();
   });

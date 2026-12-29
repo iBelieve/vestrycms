@@ -23,26 +23,31 @@ import type {
 
 export type Prettify<T> = { [K in keyof T]: T[K] } & {};
 
-/** The keys of the fields given `required: true`. */
-type RequiredKeys<S> = {
-  [K in keyof S]: S[K] extends { required?: infer R }
-    ? [Exclude<R, undefined>] extends [never]
-      ? never
-      : [Exclude<R, undefined>] extends [true]
-        ? K
-        : never
-    : never;
+/** The types of field whose value is a list, which is empty if missing. */
+export type ListType = "array" | "blocks" | "multiselect" | "tree";
+
+/** The keys of the fields that are lists or given `required: true`. */
+type PresentKeys<S> = {
+  [K in keyof S]: S[K] extends { type: ListType }
+    ? K
+    : S[K] extends { required?: infer R }
+      ? [Exclude<R, undefined>] extends [never]
+        ? never
+        : [Exclude<R, undefined>] extends [true]
+          ? K
+          : never
+      : never;
 }[keyof S];
 
 /**
- * An entry's data: a value for each field, which only a required one must
- * have. A schema whose keys TypeScript does not know gives unknown values.
+ * An entry's data: a value for each field, which only a list or a required
+ * one always has. A schema whose keys TypeScript does not know gives unknown values.
  */
 export type SchemaData<S extends Schema> = string extends keyof S
   ? Record<string, unknown>
   : Prettify<
-      { [K in RequiredKeys<S>]: FieldValue<S[K]> } & {
-        [K in Exclude<keyof S, RequiredKeys<S>>]?: FieldValue<S[K]> | undefined;
+      { [K in PresentKeys<S>]: FieldValue<S[K]> } & {
+        [K in Exclude<keyof S, PresentKeys<S>>]?: FieldValue<S[K]> | undefined;
       }
     >;
 
@@ -155,7 +160,7 @@ type ImageValue<D extends string, St> = [St] extends [never]
     : string;
 
 type TreeNode<S extends Schema, K extends string> = SchemaData<S> & {
-  [P in K]?: TreeNode<S, K>[] | undefined;
+  [P in K]: TreeNode<S, K>[];
 };
 
 /** One of the kinds of block, told apart by its type under `K`. */

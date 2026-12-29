@@ -511,7 +511,9 @@ What each field gives:
 | `date` with `storeIn: "filename"`                  | `Date`, from the file's name                           |
 
 A field is optional, and may be `undefined`, unless it is `required: true`. A
-field cleared in the control panel (`""` or `null`) counts as missing.
+field cleared in the control panel (`""` or `null`) counts as missing. A
+missing list (`array`, `blocks`, `multiselect`, `tree` and a tree's children)
+is empty, `[]`, so a page can loop over it without checking.
 Limits such as `maxLength`, `pattern`, `min` and `max` are checked too, so
 the build accepts what the control panel lets an editor save. `default` is
 only for new entries, and is not filled in here. A `required` field with
@@ -530,7 +532,7 @@ import { z } from "astro/zod";
 
 contentCollection(vestry.collections.posts, {
   extend: ({ fields, image }) => ({
-    tags: fields.tags.transform((tags) => tags ?? []),
+    tags: fields.tags.transform((tags) => tags.toSorted()),
     legacyBanner: image().optional(),
     order: z.number().optional(),
   }),

@@ -10,7 +10,7 @@ import {
   datetimeStorage,
   defaultStorage,
 } from "../core/values.js";
-import type { SchemaData } from "./types.js";
+import type { ListType, SchemaData } from "./types.js";
 
 /** The Zod schema of each field, by its key. */
 export type FieldSchemas<S extends Schema> = {
@@ -37,11 +37,24 @@ export const isBlank = (value: unknown) => value === null || value === "";
 
 const blankAsMissing = (value: unknown) => (isBlank(value) ? undefined : value);
 
+const LIST_TYPES: ReadonlySet<Field["type"]> = new Set<ListType>([
+  "array",
+  "blocks",
+  "multiselect",
+  "tree",
+]);
+
+/** A list that is empty when the file has none, so pages need not check. */
+const orEmpty = (list: z.ZodType) =>
+  z.preprocess((value) => blankAsMissing(value) ?? [], list);
+
 function fieldSchema(field: Field, context: SchemaContext): z.ZodType {
   const value = valueSchema(field, context);
   // A field for some entries (`entries`) is only required in those.
   if (!field.required || field.entries)
-    return z.preprocess(blankAsMissing, value.optional());
+    return LIST_TYPES.has(field.type)
+      ? orEmpty(value)
+      : z.preprocess(blankAsMissing, value.optional());
   // As in the control panel, an empty list does not fill a required field.
   return z.preprocess(
     (given) =>
@@ -113,10 +126,7 @@ const VALUES: ValueSchemas = {
   tree: (field, context) => {
     const node: z.ZodType = z.object({
       ...fieldSchemas(field.fields, context),
-      [field.childrenKey ?? "children"]: z.preprocess(
-        blankAsMissing,
-        z.array(z.lazy(() => node)).optional(),
-      ),
+      [field.childrenKey ?? "children"]: orEmpty(z.array(z.lazy(() => node))),
     });
     return z.array(node);
   },

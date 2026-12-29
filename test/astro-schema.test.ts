@@ -133,7 +133,12 @@ describe("generated schemas", () => {
         childrenKey: "items",
       }),
       [{ icon: "a.png", items: [{ icon: "b.png", items: null }] }],
-      [{ icon: { src: "a.png" }, items: [{ icon: { src: "b.png" } }] }],
+      [
+        {
+          icon: { src: "a.png" },
+          items: [{ icon: { src: "b.png" }, items: [] }],
+        },
+      ],
     ],
     [
       "blocks",
@@ -149,9 +154,9 @@ describe("generated schemas", () => {
     ],
   ])("reads a %s", (_, field, stored, value) => {
     expect(read(field, stored)).toEqual(value);
-    // A field cleared in the control panel has no value.
+    // A field cleared in the control panel has no value; a list is empty.
     for (const blank of ["", null, undefined])
-      expect(read(field, blank)).toBeUndefined();
+      expect(read(field, blank)).toEqual(Array.isArray(value) ? [] : undefined);
     expect(accepts({ ...field, required: true }, stored)).toBe(true);
     for (const blank of ["", null, undefined])
       expect(accepts({ ...field, required: true }, blank)).toBe(false);
@@ -159,8 +164,37 @@ describe("generated schemas", () => {
 
   it("leaves out optional fields an entry does not have", () => {
     expect(
-      parse({ a: fields.text(), b: fields.image({ directory }) }, {}),
-    ).toMatchObject({ success: true, data: {} });
+      parse({ a: fields.text(), b: fields.image({ directory }) }, {}).data,
+    ).toEqual({});
+  });
+
+  it("gives an empty list for one an entry does not have", () => {
+    const list = fields.array(fields.text(), { min: 2 });
+    const forSome = fields.array(fields.text(), {
+      required: true,
+      entries: ["index"],
+    });
+    const blocks = fields.blocks({ types: { list: { fields: { list } } } });
+    expect(
+      parse(
+        {
+          list,
+          forSome,
+          kinds: fields.multiselect({ options }),
+          menu: fields.tree({ fields: { list } }),
+          blocks,
+          object: fields.object({ list }),
+        },
+        { menu: [{}], blocks: [{ type: "list" }], object: {} },
+      ).data,
+    ).toEqual({
+      list: [],
+      forSome: [],
+      kinds: [],
+      menu: [{ list: [], children: [] }],
+      blocks: [{ type: "list", list: [] }],
+      object: { list: [] },
+    });
   });
 
   it.each<[Field, unknown]>([

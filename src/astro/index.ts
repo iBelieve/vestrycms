@@ -39,7 +39,7 @@ export interface ContentOptions<S extends Schema, E extends Extension> {
    *
    * ```ts
    * extend: ({ fields }) => ({
-   *   tags: fields.tags.transform((tags) => tags ?? []),
+   *   tags: fields.tags.transform((tags) => tags.toSorted()),
    * })
    * ```
    */

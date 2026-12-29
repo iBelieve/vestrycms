@@ -94,8 +94,7 @@ const { posts, guides, pages, parts, ranks, notes, people } = config.collections
 export const collections = {
   posts: defineCollection(
     contentCollection(posts, {
-      extend: ({ fields }) => ({
-        tags: fields.tags.transform((tags) => tags ?? []),
+      extend: () => ({
         legacy: z.string().optional(),
       }),
     }),

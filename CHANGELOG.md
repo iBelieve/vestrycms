@@ -32,8 +32,8 @@ while Vestry is below 1.0, a minor version may change behaviour.
   and `contentSingleton`, from the new `vestrycms/astro`, give Astro's
   `defineCollection` its loader and a typed Zod schema, so a site no longer
   declares its fields a second time in `src/content.config.ts`. Page
-  templates and mixed blocks become unions, and `extend` adds or replaces
-  fields.
+  templates and mixed blocks become unions, a list that a file leaves out is
+  `[]`, and `extend` adds or replaces fields.
 
 ### Fixed
 
