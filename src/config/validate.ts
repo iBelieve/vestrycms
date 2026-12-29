@@ -11,10 +11,13 @@ import {
 import { blockTypeKey, innerFields } from "../core/values.js";
 import { ICON_NAMES, isIconName } from "./icons.js";
 import { isLogoUrl } from "./logo.js";
+import { applyTemplate, collectionSchemas, templateKey } from "./templates.js";
 import type {
   BlocksField,
   CollectionConfig,
+  BodyConfig,
   ComponentConfig,
+  EntryTemplate,
   Field,
   GoogleAnalyticsConfig,
   LogoConfig,
@@ -389,12 +392,8 @@ function checkCollection(
 ) {
   if (!col.path) fail(`${what} needs a path`);
   checkIcon(`${what} icon`, col.icon);
-  for (const name of col.body ? (col.body.components ?? []) : []) {
-    if (!config.components?.[name]) {
-      fail(`${what} references unknown component "${name}"`);
-    }
-  }
-  checkBlocks(what, col.schema);
+  checkBody(config, what, col.body);
+  for (const schema of collectionSchemas(col)) checkBlocks(what, schema);
   checkFilenameDates(what, col.schema, !parsePathPattern(col.path).single);
   checkDateDefaults(what, col.schema);
   checkEntryFields(what, col);
@@ -415,6 +414,124 @@ function checkCollection(
   checkTemplate(`${what} commitMessage`, col.commitMessage);
   checkEditing(what, col);
   checkRecent(what, col);
+  checkTemplates(config, what, col);
+}
+
+/** The components a body may insert are ones the config has. */
+function checkBody(
+  config: VestryConfig,
+  what: string,
+  body: BodyConfig | false | undefined,
+) {
+  for (const name of body ? (body.components ?? []) : []) {
+    if (!config.components?.[name])
+      fail(`${what} references unknown component "${name}"`);
+  }
+}
+
+/** `templates`, and the settings that only mean something with them. */
+function checkTemplates(
+  config: VestryConfig,
+  what: string,
+  col: CollectionConfig,
+) {
+  if (col.templates === undefined) return checkNoTemplates(what, col);
+  if (!isPlainObject(col.templates))
+    fail(`${what} templates must be an object of templates by name`);
+  if (typeof templateKey(col) !== "string" || !templateKey(col))
+    fail(`${what} templateField must be a frontmatter key`);
+  const taken = new Map<string, string>();
+  for (const [name, template] of Object.entries(col.templates)) {
+    const where = `${what} template "${name}"`;
+    if (!name) fail(`${what} has a template with no name`);
+    if (!isPlainObject(template)) fail(`${where} must be an object`);
+    checkBody(config, where, template.body);
+    checkTemplateSchema(where, col, name, template.schema ?? {});
+    checkTemplateSlugs(where, template, name, taken);
+  }
+  if (Object.hasOwn(col.schema, templateKey(col)))
+    fail(
+      `${what} saves each entry's template under "${templateKey(col)}", which is also a field; rename the field or set templateField`,
+    );
+  checkDefaultTemplate(what, col);
+}
+
+function checkNoTemplates(what: string, col: CollectionConfig) {
+  for (const key of ["templateField", "defaultTemplate"] as const)
+    if (col[key] !== undefined)
+      fail(`${what} sets ${key}, but it has no templates`);
+}
+
+const isPlainObject = (value: unknown) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A template's fields add to the shared ones, which the collection's settings use. */
+function checkTemplateSchema(
+  where: string,
+  col: CollectionConfig,
+  name: string,
+  schema: Schema,
+) {
+  for (const key of Object.keys(schema)) {
+    if (Object.hasOwn(col.schema, key))
+      fail(
+        `${where}: "${key}" is already a field of every entry; remove it from the template or from the collection's schema`,
+      );
+    if (key === templateKey(col))
+      fail(
+        `${where}: "${key}" is where each entry's template is saved; rename the field or set templateField`,
+      );
+    if (isFilenameDate(schema[key]))
+      fail(
+        `${where}: "${key}" uses storeIn: "filename", which is only for a field every entry has; move it to the collection's schema`,
+      );
+  }
+  const settings = {
+    idField: parsePathPattern(col.path).single
+      ? (col.idField ?? "id")
+      : undefined,
+    "status.field": col.status?.field,
+  };
+  for (const [setting, key] of Object.entries(settings))
+    if (key !== undefined && Object.hasOwn(schema, key))
+      fail(
+        `${where}: "${key}" is the collection's ${setting}, so every entry needs it; move it to the collection's schema`,
+      );
+  checkFilenameDates(where, schema, true);
+  checkDateDefaults(where, schema);
+  checkEntryFields(where, applyTemplate(col, name));
+}
+
+/** `slugs` names at least one entry, and an entry has one template. */
+function checkTemplateSlugs(
+  where: string,
+  template: EntryTemplate,
+  name: string,
+  taken: Map<string, string>,
+) {
+  if (template.slugs === undefined) return;
+  checkSlugList(where, "slugs", template.slugs);
+  if (!template.slugs.length)
+    fail(
+      `${where} has slugs: [], so no entry could use it; name an entry or remove slugs`,
+    );
+  for (const slug of template.slugs) {
+    const other = taken.get(slug.toLowerCase());
+    if (other !== undefined && other !== name)
+      fail(`${where} is fixed to "${slug}", and so is template "${other}"`);
+    taken.set(slug.toLowerCase(), name);
+  }
+}
+
+function checkDefaultTemplate(what: string, col: CollectionConfig) {
+  const name = col.defaultTemplate;
+  if (name === undefined) return;
+  if (!Object.hasOwn(col.templates!, name))
+    fail(`${what} defaultTemplate "${name}" is not one of its templates`);
+  if (col.templates![name].slugs)
+    fail(
+      `${what} defaultTemplate "${name}" is fixed to its slugs, so other entries can't use it`,
+    );
 }
 
 /**

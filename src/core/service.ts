@@ -1,4 +1,5 @@
 import { logoFiles } from "../config/logo.js";
+import { collectionSchemas, entryCollection } from "../config/templates.js";
 import type {
   AssetContainerConfig,
   CollectionConfig,
@@ -128,6 +129,7 @@ export interface SavedEntry {
 /** An entry being saved, as `saveEntry` hands it to its steps. */
 interface EntrySave {
   key: string;
+  /** The collection, as the entry's template shapes it. */
   col: CollectionConfig;
   pattern: PathPattern;
   format: EntryFormat;
@@ -203,14 +205,15 @@ export class ContentService {
       const idField = col.idField ?? "id";
       return items.map((data) => {
         const slug = String(data[idField] ?? "");
+        const own = entryCollection(col, slug, data);
         return {
           slug,
           path: pattern.prefix,
           sha: file.sha,
           title: this.titleOf(col, data, slug),
           data: toEditorValues(
-            col.schema,
-            summaryData(col, data),
+            own.schema,
+            summaryData(own, data),
             pattern.prefix,
           ),
           status: statusOf(col, data),
@@ -225,6 +228,7 @@ export class ContentService {
       files.map(async (f) => {
         const { data, excerpt } = await this.frontmatterFor(f, format);
         const slug = slugFromPath(pattern, f.path)!;
+        const own = entryCollection(col, slug, data);
         return {
           slug,
           path: f.path,
@@ -232,7 +236,7 @@ export class ContentService {
           title: this.titleOf(col, data, slug),
           data: withFilenameDate(
             col.schema,
-            toEditorValues(col.schema, summaryData(col, data), f.path),
+            toEditorValues(own.schema, summaryData(own, data), f.path),
             slug,
           ),
           status: statusOf(col, data),
@@ -280,7 +284,11 @@ export class ContentService {
         path: pattern.prefix,
         sha: file.sha,
         title: this.titleOf(col, data, slug),
-        data: toEditorValues(col.schema, data, pattern.prefix),
+        data: toEditorValues(
+          entryCollection(col, slug, data).schema,
+          data,
+          pattern.prefix,
+        ),
         status: statusOf(col, data),
         body: "",
         head,
@@ -300,7 +308,11 @@ export class ContentService {
       title: this.titleOf(col, parsed.data, slug),
       data: withFilenameDate(
         col.schema,
-        toEditorValues(col.schema, parsed.data, path),
+        toEditorValues(
+          entryCollection(col, slug, parsed.data).schema,
+          parsed.data,
+          path,
+        ),
         slug,
       ),
       status: statusOf(col, parsed.data),
@@ -314,8 +326,9 @@ export class ContentService {
     slug: string | null,
     input: SaveEntryInput,
   ): Promise<SavedEntry> {
-    const col = this.collection(key);
-    refuseReadOnly(col);
+    const shared = this.collection(key);
+    refuseReadOnly(shared);
+    const col = entryCollection(shared, slug, input.data);
     const save: EntrySave = {
       key,
       col,
@@ -351,7 +364,7 @@ export class ContentService {
     const text = serializeEntryList(
       format,
       renamedFrom
-        ? renameInList(col.schema, items, key, renamedFrom, id)
+        ? renameInList(this.collection(key), items, key, renamedFrom, id)
         : items,
     );
     const changes: FileChange[] = [
@@ -568,7 +581,7 @@ export class ContentService {
     this.collection(key);
     const found: EntryReference[] = [];
     for (const [colKey, col] of Object.entries(this.config.collections ?? {})) {
-      if (referencesCollection(col.schema, key))
+      if (collectionSchemas(col).some((s) => referencesCollection(s, key)))
         found.push(...(await this.entriesReferring(colKey, col, key, slug)));
     }
     for (const [sKey, s] of Object.entries(this.config.singletons ?? {})) {
@@ -597,7 +610,8 @@ export class ContentService {
     const found: EntryReference[] = [];
     for (const entry of await this.listEntries(colKey)) {
       if (colKey === key && entry.slug === slug) continue;
-      if (!rewriteReferences(col.schema, entry.data, key, slug, slug)) continue;
+      const { schema } = entryCollection(col, entry.slug, entry.data);
+      if (!rewriteReferences(schema, entry.data, key, slug, slug)) continue;
       found.push({
         kind: "collection",
         key: colKey,
@@ -628,42 +642,39 @@ export class ContentService {
     const changes: FileChange[] = [];
     for (const path of paths) {
       const reference = references.find((r) => r.path === path)!;
-      const owner =
-        reference.kind === "collection"
-          ? this.collection(reference.key)
-          : this.singleton(reference.key);
-      const format = collectionFormat(owner);
       const file = await this.source.read(path);
-      if (!file) continue;
-      const text = toText(file.bytes);
-      const single =
-        reference.kind === "collection" && parsePathPattern(owner.path).single;
-      if (single) {
-        const items = renameInList(
-          owner.schema,
-          parseEntryList(format, text),
-          key,
-          from,
-          to,
-        );
-        changes.push({ path, content: serializeEntryList(format, items) });
-      } else {
-        const parsed = parseEntry(format, text);
-        const data = rewriteReferences(
-          owner.schema,
-          parsed.data,
-          key,
-          from,
-          to,
-        );
-        if (!data) continue;
-        changes.push({
-          path,
-          content: serializeEntry(format, { data, body: parsed.body }),
-        });
-      }
+      const content =
+        file && this.repointed(reference, toText(file.bytes), key, from, to);
+      if (content) changes.push({ path, content });
     }
     return changes;
+  }
+
+  /** The text of the file `reference` is in, pointing at `to`; null if nothing changed. */
+  private repointed(
+    reference: EntryReference,
+    text: string,
+    key: string,
+    from: string,
+    to: string,
+  ): string | null {
+    const col =
+      reference.kind === "collection" ? this.collection(reference.key) : null;
+    const owner = col ?? this.singleton(reference.key);
+    const format = collectionFormat(owner);
+    if (col && parsePathPattern(col.path).single) {
+      const items = parseEntryList(format, text);
+      return serializeEntryList(
+        format,
+        renameInList(col, items, key, from, to),
+      );
+    }
+    const { data: stored, body } = parseEntry(format, text);
+    const { schema } = col
+      ? entryCollection(col, reference.slug, stored)
+      : owner;
+    const data = rewriteReferences(schema, stored, key, from, to);
+    return data && serializeEntry(format, { data, body });
   }
 
   async deleteEntry(key: string, slug: string): Promise<{ commit: string }> {
@@ -914,7 +925,7 @@ export class ContentService {
     const addSchemaDirs = (schema: Schema) =>
       Object.values(schema).forEach(addFieldDirs);
     for (const c of Object.values(this.config.collections ?? {}))
-      addSchemaDirs(c.schema);
+      collectionSchemas(c).forEach(addSchemaDirs);
     for (const s of Object.values(this.config.singletons ?? {}))
       addSchemaDirs(s.schema);
     for (const c of Object.values(this.config.components ?? {}))
@@ -1018,15 +1029,17 @@ function refuseReserved(col: CollectionConfig, slug: string): void {
 
 /** A list's entries with every reference to entry `from` of `key` moved to `to`. */
 function renameInList(
-  schema: Schema,
+  col: CollectionConfig,
   items: Record<string, unknown>[],
   key: string,
   from: string,
   to: string,
 ): Record<string, unknown>[] {
-  return items.map(
-    (item) => rewriteReferences(schema, item, key, from, to) ?? item,
-  );
+  const idField = col.idField ?? "id";
+  return items.map((item) => {
+    const { schema } = entryCollection(col, String(item[idField] ?? ""), item);
+    return rewriteReferences(schema, item, key, from, to) ?? item;
+  });
 }
 
 function statusOf(

@@ -17,6 +17,11 @@ import {
   useState,
 } from "react";
 import { useNavigate, useParams } from "react-router";
+import {
+  applyTemplate,
+  entryTemplate,
+  fixedTemplate,
+} from "../../config/templates.js";
 import type {
   CollectionConfig,
   EditorSection,
@@ -87,6 +92,15 @@ import {
   type Saved,
   type SlugHint,
 } from "./entry-editing.js";
+import {
+  EMPTY_SHELF,
+  newEntryData,
+  pickedTemplate,
+  removedByTemplate,
+  switchTemplate,
+  templateLabel,
+  templateOptions,
+} from "./entry-template.js";
 
 export function CollectionEntryPage() {
   const { collection = "", "*": slug = "" } = useParams();
@@ -340,16 +354,15 @@ function useEntryForm(props: EntryFormProps) {
   const { kind, collectionKey, slug, isNew, entry, draft } = props;
   const { config } = useVestry();
   const readOnly = kind === "collection" && isReadOnly(props.col);
-  // Every field of a read-only collection shows as read-only.
-  const col = useMemo(
-    () =>
-      readOnly
-        ? { ...props.col, schema: readOnlySchema(props.col.schema) }
-        : props.col,
-    [readOnly, props.col],
+  const doc = useDocument(kind, props.col, entry, draft, readOnly);
+  const { col, template } = useTemplate(
+    kind,
+    props.col,
+    slug,
+    doc.state.data,
+    readOnly,
   );
   const collection = kind === "collection" ? (col as CollectionConfig) : null;
-  const doc = useDocument(col, entry, draft, readOnly);
   const [errors, setErrors] = useState<ValidationError[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const pattern = useMemo(() => parsePathPattern(col.path), [col]);
@@ -403,7 +416,7 @@ function useEntryForm(props: EntryFormProps) {
     readOnly,
   });
   const remove = useRemove(collectionKey, slug);
-  const saved = savedEntry(isNew, slug, doc.savedData);
+  const saved = savedEntry(isNew, slug, doc.savedState.data);
   const display = entryDisplay({
     kind,
     col: shown,
@@ -418,8 +431,10 @@ function useEntryForm(props: EntryFormProps) {
     col: shown,
     readOnly,
     collection,
+    template,
     doc,
     errors,
+    setErrors,
     confirmDelete,
     setConfirmDelete,
     pattern,
@@ -437,6 +452,29 @@ function useEntryForm(props: EntryFormProps) {
 }
 
 type EntryFormModel = ReturnType<typeof useEntryForm>;
+
+/**
+ * The entry's template, if any, and the collection as it shapes it. Every
+ * field of a read-only collection shows as read-only.
+ */
+function useTemplate(
+  kind: Kind,
+  config: Entry,
+  slug: string | null,
+  data: Record<string, unknown>,
+  readOnly: boolean,
+): { col: Entry; template: string | undefined } {
+  const collection =
+    kind === "collection" ? (config as CollectionConfig) : null;
+  const template = collection
+    ? entryTemplate(collection, slug, data)
+    : undefined;
+  const col = useMemo(() => {
+    const own = collection ? applyTemplate(collection, template) : config;
+    return readOnly ? { ...own, schema: readOnlySchema(own.schema) } : own;
+  }, [collection, config, template, readOnly]);
+  return { col, template };
+}
 
 /** The entry as saved, which its live page shows; null for a new one. */
 const savedEntry = (
@@ -621,6 +659,7 @@ function EntrySidebar({ form }: { form: EntryFormModel }) {
               })}
             />
           )}
+          {collection && <TemplateField form={form} collection={collection} />}
           {form.entry && (
             <EntryMeta path={form.entry.path} col={col} data={doc.state.data} />
           )}
@@ -642,6 +681,79 @@ function EntrySidebar({ form }: { form: EntryFormModel }) {
       )}
       {form.uploadCount > 0 && <UploadsNote count={form.uploadCount} />}
     </aside>
+  );
+}
+
+/**
+ * The entry's template: the one fixed to its slug, by name, or a choice of
+ * the others. Nothing where the collection has none to show.
+ */
+function TemplateField({
+  form,
+  collection,
+}: {
+  form: EntryFormModel;
+  collection: CollectionConfig;
+}) {
+  const id = useId();
+  const { doc, template } = form;
+  const { data } = doc.state;
+  const fixed = fixedTemplate(collection, form.slug);
+  const options = templateOptions(collection, data);
+  if (fixed === undefined && !options.length) return null;
+  const hint =
+    template !== undefined && collection.templates?.[template]?.description;
+  return (
+    <div>
+      <label className="v-field__label" htmlFor={id}>
+        Template
+      </label>
+      {fixed !== undefined ? (
+        <input
+          id={id}
+          className="v-input"
+          readOnly
+          value={templateLabel(collection, fixed)}
+        />
+      ) : (
+        <select
+          id={id}
+          className="v-select"
+          value={pickedTemplate(collection, data)}
+          onChange={(e) => {
+            // The old template's fields may be what the errors are about.
+            form.setErrors([]);
+            doc.setTemplate(e.target.value || undefined);
+          }}
+        >
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      )}
+      {hint && <div className="v-field__hint">{hint}</div>}
+      {fixed === undefined && !form.isNew && (
+        <RemovedNote
+          removed={removedByTemplate(collection, doc.savedState, data)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** What saving with the template now chosen takes out of the file. */
+function RemovedNote({ removed }: { removed: string[] }) {
+  if (!removed.length) return null;
+  return (
+    <div style={{ marginTop: 10 }}>
+      <Alert kind="info">
+        Saving removes what this template has no place for:{" "}
+        <strong>{removed.join(", ")}</strong>. To keep it, switch back before
+        you save.
+      </Alert>
+    </div>
   );
 }
 
@@ -697,6 +809,8 @@ function EntryBody({ form }: { form: EntryFormModel }) {
     return <ReadOnlyBody col={form.col} body={form.doc.state.body} />;
   return (
     <BodyCard
+      // The editor takes its components when it opens.
+      key={form.template}
       col={form.col}
       filePath={form.openedFile}
       config={config}
@@ -743,6 +857,7 @@ interface FieldSetProps {
  * unsaved.
  */
 function useDocument(
+  kind: Kind,
   col: Entry,
   entry: EntryDetail | undefined,
   draft: Draft | undefined,
@@ -751,8 +866,10 @@ function useDocument(
   const [initial, setInitial] = useState<EditorState>(() =>
     entry
       ? { data: entry.data, body: entry.body }
-      : { data: defaultValues(col.schema), body: "" },
+      : { data: newData(kind, col), body: "" },
   );
+  // What switching templates took out, for switching back.
+  const shelf = useRef(EMPTY_SHELF);
   const [form, setForm] = useState<Form>(() => ({
     state: {
       data: draft?.data ?? initial.data,
@@ -788,6 +905,19 @@ function useDocument(
       })),
     [change],
   );
+  /** Switches a collection's entry to another template, or to none. */
+  const setTemplate = (to: string | undefined) =>
+    change((f) => {
+      const switched = switchTemplate(
+        col,
+        f.state,
+        shelf.current,
+        to,
+        initial.data,
+      );
+      shelf.current = switched.shelf;
+      return { ...f, state: switched.state };
+    });
   const setBody = useCallback(
     (body: string) => change((f) => ({ ...f, state: { ...f.state, body } })),
     [change],
@@ -830,12 +960,13 @@ function useDocument(
   };
   return {
     state: form.state,
-    /** The data as last saved. */
-    savedData: initial.data,
+    /** The entry as last saved. */
+    savedState: initial,
     dirty: !deepEqual(form.state, initial),
     uploads: form.uploads,
     sha,
     setData,
+    setTemplate,
     setBody,
     addUpload,
     saved,
@@ -843,6 +974,9 @@ function useDocument(
   };
 }
 type Document = ReturnType<typeof useDocument>;
+
+const newData = (kind: Kind, col: Entry) =>
+  kind === "collection" ? newEntryData(col) : defaultValues(col.schema);
 
 /** The entry as it stands in the editor, and the files to upload with it. */
 interface Form {

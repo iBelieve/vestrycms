@@ -8,6 +8,7 @@ import type {
 
 export * from "./types.js";
 export { fields } from "./fields.js";
+export { applyTemplate, entryTemplate } from "./templates.js";
 
 /** Identity helper that gives you editor completions for the config shape. */
 export function defineConfig(config: VestryConfig): VestryConfig {
