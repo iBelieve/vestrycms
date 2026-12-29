@@ -50,6 +50,45 @@ describe("validateConfig", () => {
     );
   });
 
+  it("checks the types of a list of blocks, at any depth", () => {
+    const withBlocks = (opts: unknown) =>
+      posts({
+        schema: {
+          title: fields.text(),
+          page: fields.object({
+            modules: fields.blocks(opts as Parameters<typeof fields.blocks>[0]),
+          }),
+        },
+      });
+    const text = { text: fields.text() };
+    const quote = (block: object) =>
+      withBlocks({ types: { quote: { fields: text, ...block } } });
+    expect(() =>
+      validateConfig(quote({ icon: "quote", itemLabel: "text" })),
+    ).not.toThrow();
+    for (const [config, message] of [
+      [withBlocks({}), /"page.modules" needs types/],
+      [withBlocks({ types: {} }), /needs types/],
+      [withBlocks({ types: { a: {} } }), /block type "a" needs fields/],
+      [withBlocks({ typeKey: "", types: {} }), /typeKey must be a key/],
+      [
+        withBlocks({ typeKey: "text", types: { a: { fields: text } } }),
+        /block type "a" has a field "text", the key that holds/,
+      ],
+      [quote({ itemLabel: "name" }), /itemLabel "name" is not one of/],
+      [quote({ icon: "nope" }), /block type "quote" icon is "nope"/],
+      [
+        quote({ fields: { day: fields.date({ storeIn: "filename" }) } }),
+        /"page.modules.quote.day" uses storeIn/,
+      ],
+      [
+        quote({ fields: { text: fields.text({ entries: ["a"] }) } }),
+        /"page.modules.quote.text" sets entries/,
+      ],
+    ] as const)
+      expect(() => validateConfig(config)).toThrow(message);
+  });
+
   it("accepts a top-level field for some entries", () => {
     expect(() =>
       validateConfig(

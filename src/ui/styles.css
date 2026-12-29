@@ -955,6 +955,17 @@ button.v-chrome__chip:hover {
 .v-list__title .v-muted {
   font-weight: 400;
 }
+/* A block's kind, with its icon, then its title. */
+.v-list__block svg {
+  width: 14px;
+  height: 14px;
+  margin-right: 7px;
+  vertical-align: -2px;
+  color: var(--v-text-muted);
+}
+.v-list__block .v-muted {
+  margin-left: 8px;
+}
 .v-list__actions {
   display: flex;
   gap: 2px;
@@ -963,6 +974,9 @@ button.v-chrome__chip:hover {
   color: var(--v-text-muted);
 }
 .v-list__body {
+  margin: 0;
+  border: 0;
+  min-width: 0;
   padding: 12px 14px 14px;
   border-top: 1px solid var(--v-border);
   background: var(--v-surface-muted);
@@ -1336,7 +1350,8 @@ button.v-chrome__chip:hover {
   border-radius: var(--v-radius);
   box-shadow: var(--v-shadow-lg);
   padding: 6px;
-  z-index: 80;
+  /* Above a dialog, whose fields can open one. */
+  z-index: 95;
   max-height: 360px;
   overflow: auto;
   /* Scrolling past the end of a long panel mustn't scroll the page, which

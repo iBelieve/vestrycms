@@ -16,6 +16,26 @@ while Vestry is below 1.0, a minor version may change behaviour.
   YAML and JSON (and applies `insertFinalNewline` itself). Files matching
   its `ignorePatterns` or `.prettierignore` are saved as written.
   `format: "oxfmt"` or `format: "prettier"` names the formatter.
+- **Mixed blocks.** `fields.blocks` is a list whose items are of different
+  kinds, such as the sections of a page, each with its own fields. The
+  editor picks the kind from a menu, and an item is stored flat with its
+  kind under `type` (or `typeKey`).
+
+### Fixed
+
+- Removing or duplicating an item of a list no longer opens a different
+  item than the one being edited.
+- A menu that would run off the bottom of the window opens upwards, and is
+  no taller than the room it has.
+- A `readOnly` list can no longer be added to, reordered or edited.
+- Images in the nodes of a `tree` field show in the editor when no other
+  field or asset container uses their directory.
+- **`astro dev` with `/admin/*` in `run_worker_first`.** The Cloudflare
+  adapter sent the control panel's API requests to the Worker, which
+  answered that Vestry isn't configured. The dev server now answers them
+  first.
+- **The first `astro dev` with the Cloudflare adapter** no longer crashes
+  when Vite's dependency cache is empty.
 
 ### Changed
 
