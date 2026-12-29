@@ -111,4 +111,30 @@ describe("page templates", () => {
     fireEvent.click(screen.getByRole("button", { name: /Template/ }));
     expect(order()).toEqual(["About", "Zest"]);
   });
+
+  it("says when saving would remove the body", async () => {
+    const posts = defineConfig({
+      repo: { owner: "o", name: "r", branch: "main" },
+      collections: {
+        posts: collection({
+          label: "Posts",
+          path: "src/posts/*.md",
+          schema: { title: fields.text() },
+          defaultTemplate: "standard",
+          templates: { standard: {}, landing: { body: false } },
+        }),
+      },
+    });
+    await openPanel(posts, {
+      url: "/collections/posts/one",
+      files: { "src/posts/one.md": "---\ntitle: One\n---\n\nLong text.\n" },
+    });
+    await screen.findByText("Long text.");
+    fireEvent.change(picker(), { target: { value: "landing" } });
+    expect(screen.queryByText("Long text.")).toBeNull();
+    expect(screen.getByText(/Saving removes/).textContent).toContain("Content");
+    fireEvent.change(picker(), { target: { value: "standard" } });
+    await screen.findByText("Long text.");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
 });

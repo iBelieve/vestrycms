@@ -93,10 +93,10 @@ import {
   type SlugHint,
 } from "./entry-editing.js";
 import {
-  EMPTY_SHELF,
   newEntryData,
   pickedTemplate,
   removedByTemplate,
+  type Shelf,
   switchTemplate,
   templateLabel,
   templateOptions,
@@ -428,6 +428,8 @@ function useEntryForm(props: EntryFormProps) {
   });
   return {
     ...props,
+    /** The collection as configured, before a template shapes it. */
+    configured: props.col,
     col: shown,
     readOnly,
     collection,
@@ -659,7 +661,9 @@ function EntrySidebar({ form }: { form: EntryFormModel }) {
               })}
             />
           )}
-          {collection && <TemplateField form={form} collection={collection} />}
+          {collection && (
+            <TemplateField form={form} collection={form.configured} />
+          )}
           {form.entry && (
             <EntryMeta path={form.entry.path} col={col} data={doc.state.data} />
           )}
@@ -788,6 +792,8 @@ function EntryFields({
   const { doc } = form;
   return (
     <FieldSet
+      // A Markdown field takes its components when it opens, as the body does.
+      key={form.template}
       {...props}
       values={doc.state.data}
       onChange={doc.setData}
@@ -869,7 +875,7 @@ function useDocument(
       : { data: newData(kind, col), body: "" },
   );
   // What switching templates took out, for switching back.
-  const shelf = useRef(EMPTY_SHELF);
+  const shelf = useRef<Shelf>({});
   const [form, setForm] = useState<Form>(() => ({
     state: {
       data: draft?.data ?? initial.data,
@@ -908,13 +914,14 @@ function useDocument(
   /** Switches a collection's entry to another template, or to none. */
   const setTemplate = (to: string | undefined) =>
     change((f) => {
-      const switched = switchTemplate(
+      const switched = switchTemplate({
         col,
-        f.state,
-        shelf.current,
+        state: f.state,
+        shelf: shelf.current,
         to,
-        initial.data,
-      );
+        saved: initial,
+        filePath: entry?.path ?? "",
+      });
       shelf.current = switched.shelf;
       return { ...f, state: switched.state };
     });
