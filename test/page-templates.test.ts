@@ -16,7 +16,9 @@ import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
 import { buildIndex } from "../src/integration/build-index.js";
 import {
+  EMPTY_SHELF,
   newEntryData,
+  newEntryShelf,
   removedByTemplate,
   switchTemplate,
   templateOptions,
@@ -72,6 +74,14 @@ describe("entryTemplate", () => {
     expect(entryTemplate(col, "sermons/one", {})).toBeUndefined();
   });
 
+  it("leaves dots out of slugs, as Astro's ids do", () => {
+    const col = pages({
+      templates: { a: { slugs: ["v1.0"] } },
+      defaultTemplate: undefined,
+    });
+    expect(entryTemplate(col, "v10", {})).toBe("a");
+  });
+
   it("gives none for a name that isn't a choice", () => {
     for (const template of ["home", "gone", "constructor", 3])
       expect(entryTemplate(pages(), "about", { template })).toBe(undefined);
@@ -109,7 +119,17 @@ describe("switchTemplate", () => {
     entry: State,
     ...names: (string | undefined)[]
   ): State {
-    let now: ReturnType<typeof switchTemplate> = { state: entry, shelf: {} };
+    return visit(col, entry, ...names).state;
+  }
+  function visit(
+    col: CollectionConfig,
+    entry: State,
+    ...names: (string | undefined)[]
+  ) {
+    let now: ReturnType<typeof switchTemplate> = {
+      state: entry,
+      shelf: EMPTY_SHELF,
+    };
     for (const to of names)
       now = switchTemplate({
         col,
@@ -118,7 +138,12 @@ describe("switchTemplate", () => {
         saved: entry,
         filePath: "src/pages/about.md",
       });
-    return now.state;
+    return now;
+  }
+  /** What saving would leave out after those switches. */
+  function removed(col: CollectionConfig, entry: State, ...names: string[]) {
+    const { state, shelf } = visit(col, entry, ...names);
+    return removedByTemplate(col, entry, state.data, shelf);
   }
   const only = (templates: CollectionConfig["templates"]) =>
     pages({ defaultTemplate: undefined, templates });
@@ -131,12 +156,11 @@ describe("switchTemplate", () => {
   });
 
   it("drops a value of another type, and the body where there is none", () => {
-    const state = through(pages(), saved, "team");
-    expect(state).toEqual({
+    expect(through(pages(), saved, "team")).toEqual({
       data: { title: "About", extra: 1, layout: "grid", template: "team" },
       body: "",
     });
-    expect(removedByTemplate(pages(), saved, state.data)).toEqual([
+    expect(removed(pages(), saved, "team")).toEqual([
       "Banner",
       "Lead",
       "Content",
@@ -153,7 +177,9 @@ describe("switchTemplate", () => {
       "standard",
     );
     expect(JSON.stringify(state)).toBe(JSON.stringify(saved));
-    expect(removedByTemplate(pages(), saved, state.data)).toEqual([]);
+    expect(
+      removed(pages(), saved, "team", "article", "team", "standard"),
+    ).toEqual([]);
   });
 
   it("gives back a value whose key another template uses for another type", () => {
@@ -188,7 +214,7 @@ describe("switchTemplate", () => {
     let now = switchTemplate({
       ...args,
       state: entry,
-      shelf: {},
+      shelf: EMPTY_SHELF,
       to: "b",
       saved: entry,
     });
@@ -211,29 +237,30 @@ describe("switchTemplate", () => {
     const on = { showNav: fields.boolean({ default: true }) };
     const col = only({ a: { schema: on }, b: {}, c: { schema: on } });
     const entry = { data: { template: "a", showNav: false }, body: "" };
-    const passing = through(col, entry, "b");
-    expect(removedByTemplate(col, entry, passing.data)).toEqual(["Show Nav"]);
+    expect(removed(col, entry, "b")).toEqual(["Show Nav"]);
     expect(through(col, entry, "b", "c").data.showNav).toBe(false);
   });
 
   it("gives a new entry the chosen template's defaults, but keeps edits", () => {
-    const col = only({
-      a: { schema: { nav: fields.boolean(), lead: fields.text() } },
-      b: {
-        schema: {
-          nav: fields.boolean({ default: true }),
-          lead: fields.text({ default: "Hello" }),
+    const col = pages({
+      defaultTemplate: "a",
+      templates: {
+        a: { schema: { nav: fields.boolean(), lead: fields.text() } },
+        b: {
+          schema: {
+            nav: fields.boolean({ default: true }),
+            lead: fields.text({ default: "Hello" }),
+          },
         },
       },
     });
-    const state = { data: { template: "a", nav: false }, body: "" };
+    const state = { data: newEntryData(col), body: "" };
     const args = {
       col,
-      shelf: {},
+      shelf: newEntryShelf(col),
       to: "b",
       saved: state,
       filePath: "",
-      isNew: true,
     };
     expect(switchTemplate({ ...args, state }).state.data).toEqual({
       template: "b",
@@ -241,9 +268,87 @@ describe("switchTemplate", () => {
       lead: "Hello",
     });
     const edited = { data: { ...state.data, lead: "Mine" }, body: "" };
-    expect(switchTemplate({ ...args, state: edited }).state.data.lead).toBe(
-      "Mine",
-    );
+    expect(switchTemplate({ ...args, state: edited }).state.data).toEqual({
+      template: "b",
+      nav: true,
+      lead: "Mine",
+    });
+  });
+
+  it("doesn't take a previewed template's default for an edit", () => {
+    const layout = (...values: string[]) =>
+      fields.select({
+        options: values.map((value) => ({ label: value, value })),
+      });
+    const col = only({
+      a: { schema: { layout: layout("wide", "plain") } },
+      b: { schema: { layout: layout("plain", "grid") } },
+    });
+    const entry = { data: { template: "a", layout: "wide" }, body: "" };
+    expect(through(col, entry, "b").data.layout).toBe("plain");
+    expect(through(col, entry, "b", "a")).toEqual(entry);
+  });
+
+  it("treats a template named by a number like any other", () => {
+    const x = { x: fields.text() };
+    const col = only({ b: { schema: x }, 2024: { schema: x }, n: {} });
+    const entry = { data: { template: "b", x: "old" }, body: "" };
+    const first = visit(col, entry, "2024");
+    const args = { col, saved: entry, filePath: "" };
+    const edited = {
+      data: { ...first.state.data, x: "new" },
+      body: "",
+    };
+    const next = switchTemplate({
+      ...args,
+      state: edited,
+      shelf: first.shelf,
+      to: "n",
+    });
+    expect(
+      switchTemplate({ ...args, ...next, to: "b" }).state.data,
+    ).toMatchObject({ x: "new" });
+  });
+
+  it("carries an object only if both templates have a field for all it holds", () => {
+    const text = fields.text();
+    const col = only({
+      a: { schema: { hero: fields.object({ h: text, image: text }) } },
+      b: { schema: { hero: fields.object({ h: text }) } },
+    });
+    const entry = (template: string, hero: object) => ({
+      data: { template, hero },
+      body: "",
+    });
+    const plain = entry("a", { h: "Hi" });
+    expect(through(col, plain, "b").data.hero).toEqual({ h: "Hi" });
+    for (const [from, to] of ["ab", "ba"]) {
+      const full = entry(from, { h: "Hi", image: "x.png" });
+      expect(through(col, full, to).data.hero).not.toHaveProperty("image");
+      expect(removed(col, full, to)).toEqual(["Hero"]);
+      expect(through(col, full, to, from)).toEqual(full);
+    }
+  });
+
+  it("lists what was typed since the last save", () => {
+    const col = only({
+      a: { schema: { lead: fields.text() } },
+      n: { body: false },
+    });
+    const blank = { data: { template: "a" }, body: "" };
+    const typed = { data: { template: "a", lead: "New" }, body: "Text" };
+    const { state, shelf } = switchTemplate({
+      col,
+      state: typed,
+      shelf: EMPTY_SHELF,
+      to: "n",
+      saved: blank,
+      filePath: "",
+    });
+    expect(removedByTemplate(col, blank, state.data, shelf)).toEqual([
+      "Lead",
+      "Content",
+    ]);
   });
 
   it("takes a value left in the file only if the field can show it", () => {
@@ -282,12 +387,12 @@ describe("switchTemplate", () => {
       body: "",
     });
     expect(through(col, old(good), "b").data).toMatchObject(good);
-    expect(removedByTemplate(col, old(good), { template: "b" })).toEqual([]);
+    expect(removed(col, old(good), "b")).toEqual([]);
     expect(through(col, old(bad), "b").data).toEqual({
       template: "b",
       kind: "one",
     });
-    expect(removedByTemplate(col, old(bad), { template: "b" })).toHaveLength(6);
+    expect(removed(col, old(bad), "b")).toHaveLength(6);
     expect(through(col, old(bad), "b", "old")).toEqual(old(bad));
   });
 
@@ -341,7 +446,7 @@ describe("switchTemplate", () => {
     const grid = { data: { template: "a", layout: "grid" }, body: "" };
     const state = through(col, grid, "b");
     expect(state.data.layout).toBe("wide");
-    expect(removedByTemplate(col, grid, state.data)).toEqual(["Layout"]);
+    expect(removed(col, grid, "b")).toEqual(["Layout"]);
     const list = { data: { template: "a", layout: "list" }, body: "" };
     expect(through(col, list, "b").data.layout).toBe("list");
     const rows = { data: { template: "c", rows: [{ kind: "x" }] }, body: "" };

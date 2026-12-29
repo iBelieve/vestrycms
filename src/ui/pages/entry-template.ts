@@ -32,11 +32,37 @@ interface EntryState {
   body: string;
 }
 
-/**
- * The entry as it stood when it left each template, by the template's name
- * ("" for none), latest last. Switching back brings those values back.
- */
-export type Shelf = Record<string, EntryState>;
+/** An entry as it stood under a template ("" for none). */
+interface Held {
+  name: string;
+  state: EntryState;
+  /** The defaults it was given there, which don't count until changed. */
+  filled: Data;
+}
+
+/** What an entry's switches since its last save have to remember. */
+export interface Shelf {
+  /** The entry as it left each template, latest first. */
+  left: Held[];
+  /** The defaults its current template gave it. */
+  filled: Data;
+}
+
+export const EMPTY_SHELF: Shelf = { left: [], filled: {} };
+
+/** The shelf a new entry starts with, all of whose values are defaults. */
+export const newEntryShelf = (col: CollectionConfig): Shelf => ({
+  left: [],
+  filled: allDefaults(entryCollection(col, null, {}).schema),
+});
+
+/** Every field's default, undefined where it has none. */
+const allDefaults = (schema: Schema): Data => {
+  const defaults = defaultValues(schema);
+  return Object.fromEntries(
+    Object.keys(schema).map((key) => [key, defaults[key]]),
+  );
+};
 
 /** A new entry's values: its template, if it starts with one, and the defaults. */
 export function newEntryData(col: CollectionConfig): Data {
@@ -80,10 +106,14 @@ function fits(a: Field, b: Field, value: unknown): boolean {
 const all = (value: unknown, test: (item: unknown) => boolean) =>
   !Array.isArray(value) || value.every(test);
 
+/** A nested value that only one of the schemas has a field for doesn't fit. */
 const fieldsFit = (a: Schema, b: Schema, value: unknown) =>
-  Object.entries(a).every(
-    ([key, field]) => !b[key] || fits(field, b[key], (value as Data)?.[key]),
-  );
+  Object.keys({ ...a, ...b }).every((key) => {
+    const nested = (value as Data)?.[key];
+    return a[key] && b[key]
+      ? fits(a[key], b[key], nested)
+      : !hasContent(nested);
+  });
 
 const childrenKey = (field: TreeField) => field.childrenKey ?? "children";
 
@@ -91,11 +121,11 @@ const nodeFits = (a: TreeField, b: TreeField, node: unknown): boolean =>
   fieldsFit(a.fields, b.fields, node) &&
   all((node as Data)?.[childrenKey(a)], (child) => nodeFits(a, b, child));
 
-/** Whether an entry's value of `key` can move from one schema to the other. */
-const carries = (from: Schema, to: Schema, key: string, data: Data) =>
+/** Whether a value of `key` can move from one schema's field to the other's. */
+const carries = (from: Schema, to: Schema, key: string, value: unknown) =>
   from[key] !== undefined &&
   from[key].type === to[key]?.type &&
-  fits(from[key], to[key], data[key]);
+  fits(from[key], to[key], value);
 
 /** Whether `value`, read from a file, has the shape a field's input needs. */
 function shaped(field: Field, value: unknown): boolean {
@@ -154,7 +184,8 @@ const nodeShaped = (field: TreeField, node: unknown): boolean =>
  * The entry moved to template `to` (undefined for none). Each of the new
  * template's fields takes the first of:
  *
- * - its latest value that fits, from the template being left or one before;
+ * - its latest value that fits, from the template being left or one before,
+ *   other than a default nobody changed;
  * - what the file holds under its key, if the saved template has no field
  *   for it and it has the right shape;
  * - its default.
@@ -170,7 +201,6 @@ export function switchTemplate({
   to,
   saved,
   filePath,
-  isNew = false,
 }: {
   col: CollectionConfig;
   state: EntryState;
@@ -179,76 +209,56 @@ export function switchTemplate({
   saved: EntryState;
   /** The entry's file, which paths in it are relative to. */
   filePath: string;
-  /** A new entry's untouched defaults give way to the new template's. */
-  isNew?: boolean;
 }): { state: EntryState; shelf: Shelf } {
-  const leaving = entryTemplate(col, null, state.data) ?? "";
-  const { [leaving]: _, ...others } = shelf;
-  const left: Shelf = { ...others, [leaving]: state };
+  const name = entryTemplate(col, null, state.data) ?? "";
+  const left = [
+    { name, state, filled: shelf.filled },
+    ...shelf.left.filter((held) => held.name !== name),
+  ];
   const target = entryTemplate(col, null, { [templateKey(col)]: to }) ?? "";
-  const next = applyTemplate(col, target);
+  const { schema } = applyTemplate(col, target);
   const stray = strayValues(col, saved.data);
-  const defaults = defaultValues(next.schema);
+  const defaults = allDefaults(schema);
+  const filled: Data = {};
   const data: Data = {};
   setTemplate(col, data, to, saved.data);
-  for (const [key, field] of Object.entries(next.schema)) {
-    const held = latestValue(heldValues(col, left, key, isNew), field);
-    const value = held
-      ? held.value
-      : (adopted(key, field, stray, filePath) ?? defaults[key]);
+  for (const [key, field] of Object.entries(schema)) {
+    const from = left.find((held) => gives(col, held, schema, key));
+    let value = from
+      ? from.state.data[key]
+      : adopted(key, field, stray, filePath);
+    if (!from && value === undefined) value = filled[key] = defaults[key];
     if (value !== undefined) data[key] = value;
   }
   for (const key of Object.keys(stray))
-    if (!next.schema[key]) data[key] = stray[key];
+    if (!schema[key]) data[key] = stray[key];
   return {
     state: {
       data: inOrder(data, saved.data),
       body: switchedBody(col, left, target, saved),
     },
-    shelf: left,
+    shelf: { left, filled },
   };
 }
 
-/** A value an entry had under a template, and that template's field for it. */
-interface Held {
-  field: Field;
-  value: unknown;
-}
+/** Whether a value is a default that nobody has changed. */
+const isUntouched = ({ state, filled }: Held, key: string) =>
+  Object.hasOwn(filled, key) && deepEqual(filled[key], state.data[key]);
 
-/** The values of `key` under each template the entry has had, latest first. */
-function heldValues(
+/** Whether what the entry held under `key` can go in `schema`'s field for it. */
+const gives = (
   col: CollectionConfig,
-  left: Shelf,
+  held: Held,
+  schema: Schema,
   key: string,
-  isNew: boolean,
-): Held[] {
-  return Object.entries(left)
-    .reverse()
-    .flatMap(([name, { data }]) => {
-      const { schema } = applyTemplate(col, name);
-      const field = schema[key];
-      if (!field) return [];
-      const untouched =
-        isNew && deepEqual(data[key], defaultValues({ [key]: field })[key]);
-      return untouched ? [] : [{ field, value: data[key] }];
-    });
-}
-
-/**
- * The latest value that fits `field`, if any. An empty one counts, unless it
- * is empty because an earlier value, which does fit, had no place there.
- */
-function latestValue(held: Held[], field: Field): Held | undefined {
-  const fitting = held.filter(
-    (h) => h.field.type === field.type && fits(h.field, field, h.value),
+) =>
+  !isUntouched(held, key) &&
+  carries(
+    applyTemplate(col, held.name).schema,
+    schema,
+    key,
+    held.state.data[key],
   );
-  const [latest] = fitting;
-  if (!latest || !isBlank(latest.value)) return latest;
-  const filled = fitting.find((h) => !isBlank(h.value));
-  return filled && !fits(filled.field, latest.field, filled.value)
-    ? filled
-    : latest;
-}
 
 /** What the file holds under `key`, as the editor reads it, if it suits `field`. */
 const adopted = (key: string, field: Field, stray: Data, filePath: string) =>
@@ -275,7 +285,7 @@ const hasBody = (col: CollectionConfig, name: string) =>
  */
 function switchedBody(
   col: CollectionConfig,
-  left: Shelf,
+  left: Held[],
   target: string,
   saved: EntryState,
 ): string {
@@ -283,10 +293,7 @@ function switchedBody(
     ? ""
     : saved.body;
   if (!hasBody(col, target)) return hidden;
-  const last = Object.keys(left)
-    .reverse()
-    .find((name) => hasBody(col, name));
-  return last === undefined ? hidden : left[last].body;
+  return left.find(({ name }) => hasBody(col, name))?.state.body ?? hidden;
 }
 
 /**
@@ -336,33 +343,46 @@ const isWorthKeeping = (field: Field, value: unknown) =>
   (value === false && field.type === "boolean" && field.default === true);
 
 /**
- * The labels of what saving removes from the file because the entry's
- * template changed: values the template now chosen has no field for, or
- * whose field can't hold them, and the body.
+ * The labels of what saving now leaves out because the entry's template
+ * changed: values saved, or typed since, that the template now chosen has no
+ * field for or whose field can't hold them, and the body.
  */
 export function removedByTemplate(
   col: CollectionConfig,
   saved: EntryState,
   data: Data,
+  shelf: Shelf,
 ): string[] {
-  const from = entryTemplate(col, null, saved.data);
-  const to = entryTemplate(col, null, data);
-  if (from === to) return [];
-  const before = applyTemplate(col, from);
-  const after = applyTemplate(col, to);
-  const removed = Object.entries(before.schema)
-    .filter(
-      ([key, field]) =>
-        isWorthKeeping(field, saved.data[key]) &&
-        !carries(before.schema, after.schema, key, saved.data),
-    )
-    .map(([key, field]) => fieldLabel(key, field));
+  const after = entryCollection(col, null, data);
+  const held: Held[] = [
+    {
+      name: entryTemplate(col, null, saved.data) ?? "",
+      state: saved,
+      filled: {},
+    },
+    ...shelf.left,
+  ];
+  const removed = held.flatMap((h) =>
+    Object.entries(applyTemplate(col, h.name).schema)
+      .filter(
+        ([key, field]) =>
+          isWorthKeeping(field, h.state.data[key]) &&
+          !isUntouched(h, key) &&
+          !gives(col, h, after.schema, key),
+      )
+      .map(([key, field]) => fieldLabel(key, field)),
+  );
   for (const [key, value] of Object.entries(strayValues(col, saved.data)))
     if (after.schema[key] && !shaped(after.schema[key], value))
       removed.push(fieldLabel(key, after.schema[key]));
-  if (after.body === false && before.body !== false && saved.body.trim())
-    removed.push((before.body || undefined)?.label ?? "Content");
-  return removed;
+  const bodied = held.find(
+    ({ name, state }) => hasBody(col, name) && state.body.trim(),
+  );
+  if (after.body === false && bodied) {
+    const { body } = applyTemplate(col, bodied.name);
+    removed.push((body || undefined)?.label ?? "Content");
+  }
+  return [...new Set(removed)];
 }
 
 export interface TemplateOption {

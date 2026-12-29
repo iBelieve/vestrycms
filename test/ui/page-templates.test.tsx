@@ -64,10 +64,10 @@ describe("page templates", () => {
     ]);
     fireEvent.change(picker(), { target: { value: "landing" } });
     expect(screen.queryByLabelText(/Lead/)).toBeNull();
-    expect(screen.getByText(/Saving removes/).textContent).toContain("Lead");
+    expect(screen.getByText(/Saving leaves out/).textContent).toContain("Lead");
 
     fireEvent.change(picker(), { target: { value: "standard" } });
-    expect(screen.queryByText(/Saving removes/)).toBeNull();
+    expect(screen.queryByText(/Saving leaves out/)).toBeNull();
     expect(screen.queryByText("Unsaved changes")).toBeNull();
     expect(screen.getByDisplayValue("Hello")).toBeTruthy();
 
@@ -81,7 +81,7 @@ describe("page templates", () => {
     expect(await read(root, "src/pages/about.md")).toBe(
       "---\ntitle: About\ntemplate: landing\noffer: Free\n---\n",
     );
-    expect(screen.queryByText(/Saving removes/)).toBeNull();
+    expect(screen.queryByText(/Saving leaves out/)).toBeNull();
   });
 
   it("creates an entry with the template chosen for it", async () => {
@@ -133,7 +133,9 @@ describe("page templates", () => {
     await screen.findByText("Long text.");
     fireEvent.change(picker(), { target: { value: "landing" } });
     expect(screen.queryByText("Long text.")).toBeNull();
-    expect(screen.getByText(/Saving removes/).textContent).toContain("Content");
+    expect(screen.getByText(/Saving leaves out/).textContent).toContain(
+      "Content",
+    );
     fireEvent.change(picker(), { target: { value: "standard" } });
     await screen.findByText("Long text.");
     expect(screen.queryByText("Unsaved changes")).toBeNull();

@@ -11,11 +11,14 @@ export const templateKey = (col: CollectionConfig): string =>
 
 /**
  * A slug as Astro's content ids have it, which name a folder's `index` by the
- * folder alone (`sermons` for `sermons/index`), ignoring case. Two slugs that
- * are the same here are the same page.
+ * folder alone (`sermons` for `sermons/index`) and leave out dots, ignoring
+ * case. Two slugs that are the same here are the same page.
  */
 export const pageSlug = (slug: string): string =>
-  slug.toLowerCase().replace(/\/index$/, "");
+  slug
+    .toLowerCase()
+    .replace(/\/index$/, "")
+    .replaceAll(".", "");
 
 /** The template fixed to `slug`, or to a slug of the same page. */
 export function fixedTemplate(
