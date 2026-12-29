@@ -46,7 +46,7 @@ const LIST_TYPES: ReadonlySet<Field["type"]> = new Set<ListType>([
 
 /** A list that is empty when the file has none, so pages need not check. */
 const orEmpty = (list: z.ZodType) =>
-  z.preprocess((value) => blankAsMissing(value) ?? [], list);
+  z.preprocess(blankAsMissing, list.default([]));
 
 function fieldSchema(field: Field, context: SchemaContext): z.ZodType {
   const value = valueSchema(field, context);

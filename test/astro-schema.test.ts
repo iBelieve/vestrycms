@@ -208,6 +208,24 @@ describe("generated schemas", () => {
     expect(accepts(field, value)).toBe(false);
   });
 
+  it("lets entries leave out lists in the JSON Schema editors use", () => {
+    const schema = z.object(
+      fieldSchemas(
+        {
+          title: fields.text({ required: true }),
+          tags: fields.array(fields.text()),
+          menu: fields.tree({ fields: {} }),
+        },
+        context,
+      ),
+    );
+    // As Astro makes it from a collection's schema.
+    const json = JSON.stringify(
+      z.toJSONSchema(schema, { io: "input", unrepresentable: "any" }),
+    );
+    expect(json.match(/"required":\[.*?\]/g)).toEqual(['"required":["title"]']);
+  });
+
   it("does not require a field that is for some entries only", () => {
     expect(
       accepts(fields.text({ required: true, entries: ["index"] }), undefined),
