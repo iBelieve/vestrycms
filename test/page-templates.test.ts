@@ -16,7 +16,6 @@ import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
 import { buildIndex } from "../src/integration/build-index.js";
 import {
-  EMPTY_SHELF,
   newEntryData,
   removedByTemplate,
   switchTemplate,
@@ -92,29 +91,37 @@ describe("switchTemplate", () => {
     data: { lead: "Hi", title: "About", extra: 1, banner: true },
     body: "Text",
   };
+  type State = { data: Record<string, unknown>; body: string };
+
+  /** The entry after it goes through these templates in turn. */
+  function through(
+    col: CollectionConfig,
+    entry: State,
+    ...names: (string | undefined)[]
+  ): State {
+    let now: ReturnType<typeof switchTemplate> = { state: entry, shelf: {} };
+    for (const to of names)
+      now = switchTemplate({
+        col,
+        ...now,
+        to,
+        saved: entry,
+        filePath: "src/pages/about.md",
+      });
+    return now.state;
+  }
+  const only = (templates: CollectionConfig["templates"]) =>
+    pages({ defaultTemplate: undefined, templates });
 
   it("keeps shared, common and undescribed values, and drops the rest", () => {
-    const { state } = switchTemplate(
-      pages(),
-      saved,
-      EMPTY_SHELF,
-      "article",
-      saved.data,
-    );
-    expect(state).toEqual({
+    expect(through(pages(), saved, "article")).toEqual({
       data: { lead: "Hi", title: "About", extra: 1, template: "article" },
       body: "Text",
     });
   });
 
   it("drops a value of another type, and the body where there is none", () => {
-    const { state } = switchTemplate(
-      pages(),
-      saved,
-      EMPTY_SHELF,
-      "team",
-      saved.data,
-    );
+    const state = through(pages(), saved, "team");
     expect(state).toEqual({
       data: { title: "About", extra: 1, layout: "grid", template: "team" },
       body: "",
@@ -127,15 +134,109 @@ describe("switchTemplate", () => {
   });
 
   it("gives back exactly what was saved, by way of other templates", () => {
-    const col = pages();
-    let now: ReturnType<typeof switchTemplate> = {
-      state: saved,
-      shelf: EMPTY_SHELF,
+    const state = through(
+      pages(),
+      saved,
+      "team",
+      "article",
+      "team",
+      "standard",
+    );
+    expect(JSON.stringify(state)).toBe(JSON.stringify(saved));
+    expect(removedByTemplate(pages(), saved, state.data)).toEqual([]);
+  });
+
+  it("gives back a value whose key another template uses for another type", () => {
+    const col = only({
+      a: { schema: { x: fields.text() } },
+      b: { schema: { x: fields.boolean() } },
+      c: {},
+    });
+    const entry = { data: { template: "a", x: "hello" }, body: "" };
+    expect(through(col, entry, "b", "c", "a")).toEqual(entry);
+  });
+
+  it("gives back a reference that the other template's empty field couldn't hold", () => {
+    const ref = (name: string) => fields.reference({ collection: name });
+    const col = only({
+      a: { schema: { x: ref("people") } },
+      b: { schema: { x: ref("teams") } },
+    });
+    const entry = { data: { template: "a", x: "ann" }, body: "" };
+    expect(through(col, entry, "b").data).toEqual({ template: "b" });
+    expect(through(col, entry, "b", "a")).toEqual(entry);
+  });
+
+  it("never loses a key the entry's own template doesn't describe", () => {
+    const col = only({
+      a: {},
+      b: { schema: { offer: fields.text() } },
+      c: {},
+    });
+    const entry = { data: { template: "a", offer: "stray" }, body: "" };
+    expect(through(col, entry, "b").data.offer).toBe("stray");
+    expect(through(col, entry, "b", "c").data.offer).toBe("stray");
+    expect(through(col, entry, "b", "a")).toEqual(entry);
+  });
+
+  it("never loses body text the saved template already hid", () => {
+    const col = only({ n: { body: false }, m: { body: false }, a: {} });
+    const entry = { data: { template: "n" }, body: "BODY" };
+    expect(through(col, entry, "m").body).toBe("BODY");
+    expect(through(col, entry, "a").body).toBe("BODY");
+    expect(through(col, entry, "a", "n")).toEqual(entry);
+  });
+
+  it("reads an image left in the file from where the file is", () => {
+    const col = only({
+      landing: { schema: { hero: fields.image({ directory: "src/assets" }) } },
+    });
+    const entry = {
+      data: { template: "promo", hero: "../assets/a.png" },
+      body: "",
     };
-    for (const to of ["team", "article", "team", "standard"])
-      now = switchTemplate(col, now.state, now.shelf, to, saved.data);
-    expect(JSON.stringify(now.state)).toBe(JSON.stringify(saved));
-    expect(removedByTemplate(col, saved, now.state.data)).toEqual([]);
+    expect(through(col, entry, "landing").data.hero).toBe("src/assets/a.png");
+    expect(through(col, entry, "landing", "promo")).toEqual(entry);
+  });
+
+  it("carries a choice only to a field that offers it", () => {
+    const layout = (...values: string[]) =>
+      fields.select({
+        options: values.map((value) => ({ label: value, value })),
+      });
+    const col = only({
+      a: { schema: { layout: layout("grid", "list") } },
+      b: { schema: { layout: layout("wide", "list") } },
+      c: {
+        schema: { rows: fields.array(fields.object({ kind: layout("x") })) },
+      },
+      d: {
+        schema: { rows: fields.array(fields.object({ kind: layout("y") })) },
+      },
+    });
+    const grid = { data: { template: "a", layout: "grid" }, body: "" };
+    const state = through(col, grid, "b");
+    expect(state.data.layout).toBe("wide");
+    expect(removedByTemplate(col, grid, state.data)).toEqual(["Layout"]);
+    const list = { data: { template: "a", layout: "list" }, body: "" };
+    expect(through(col, list, "b").data.layout).toBe("list");
+    const rows = { data: { template: "c", rows: [{ kind: "x" }] }, body: "" };
+    expect(through(col, rows, "d").data).not.toHaveProperty("rows");
+  });
+
+  it("carries a tree whose nodes fit, at every depth", () => {
+    const tree = (kind: "text" | "number") =>
+      fields.tree({ fields: { name: fields.text(), n: fields[kind]() } });
+    const col = only({
+      a: { schema: { nav: tree("number") } },
+      b: { schema: { nav: tree("text") } },
+    });
+    const entry = (child: object) => ({
+      data: { template: "a", nav: [{ name: "x", children: [child] }] },
+      body: "",
+    });
+    expect(through(col, entry({ name: "y" }), "b").data).toHaveProperty("nav");
+    expect(through(col, entry({ n: 1 }), "b").data).not.toHaveProperty("nav");
   });
 
   it("can leave a template that no longer exists, for none", () => {
@@ -145,14 +246,7 @@ describe("switchTemplate", () => {
       value: "gone",
       label: "Unknown template “gone”",
     });
-    const { state } = switchTemplate(
-      col,
-      gone,
-      EMPTY_SHELF,
-      undefined,
-      gone.data,
-    );
-    expect(state.data).toEqual({ title: "A" });
+    expect(through(col, gone, undefined).data).toEqual({ title: "A" });
   });
 
   it("starts a new entry on the default template, by name", () => {

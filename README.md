@@ -459,11 +459,12 @@ The collection's own settings (`status`, and the id of a list in one file)
 and a date kept in the file name need shared fields. `columns` can list
 `"template"` to show each entry's template.
 
-Switching an entry's template keeps every value the new template has a
-field of the same type for. The old template's other fields, and the body
-if the new template has none, leave the file when the entry is saved: the
-editor lists them first, and switching back before leaving the page restores
-them. Keys that no field describes always stay.
+Switching an entry's template keeps every value that fits the new template:
+one it has a field of the same key and type for, which offers the option
+chosen if it is a select. The old template's other fields, and the body if
+the new template has none, leave the file when the entry is saved: the editor
+lists them first, and switching back before leaving the page restores them.
+Keys that the entry's template has no field for always stay.
 
 Vestry decides which fields to show; the site still picks the component that
 renders the page. `entryTemplate`, from `vestrycms/config`, gives the name
