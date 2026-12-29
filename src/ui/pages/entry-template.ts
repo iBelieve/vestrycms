@@ -17,7 +17,7 @@ import type {
   SelectOption,
   TreeField,
 } from "../../config/types.js";
-import { toEditorValues } from "../../core/values.js";
+import { datetimeStorage, toEditorValues } from "../../core/values.js";
 import {
   deepEqual,
   defaultValues,
@@ -36,24 +36,40 @@ interface EntryState {
 interface Held {
   name: string;
   state: EntryState;
-  /** The defaults it was given there, which don't count until changed. */
+  /**
+   * The values the switch gave it there, defaults or what the file holds,
+   * which don't count until changed.
+   */
   filled: Data;
 }
 
 /** What an entry's switches since its last save have to remember. */
 export interface Shelf {
-  /** The entry as it left each template, latest first. */
+  /** The entry as it left each template, latest first, the saved one included. */
   left: Held[];
-  /** The defaults its current template gave it. */
+  /** The values the last switch gave it. */
   filled: Data;
 }
 
-export const EMPTY_SHELF: Shelf = { left: [], filled: {} };
-
-/** The shelf a new entry starts with, all of whose values are defaults. */
+/** The shelf of a new entry, all of whose values are defaults. */
 export const newEntryShelf = (col: CollectionConfig): Shelf => ({
   left: [],
   filled: allDefaults(entryCollection(col, null, {}).schema),
+});
+
+/** The shelf of an entry just opened or saved, which holds it as saved. */
+export const savedEntryShelf = (
+  col: CollectionConfig,
+  saved: EntryState,
+): Shelf => ({
+  left: [
+    {
+      name: entryTemplate(col, null, saved.data) ?? "",
+      state: saved,
+      filled: {},
+    },
+  ],
+  filled: {},
 });
 
 /** Every field's default, undefined where it has none. */
@@ -83,24 +99,30 @@ export const templateLabel = (col: CollectionConfig, name: string): string =>
  */
 function fits(a: Field, b: Field, value: unknown): boolean {
   if (isBlank(value)) return true;
-  if (a.type === "select" || a.type === "multiselect")
-    return (
-      a.type === b.type &&
-      [value].flat().every((v) => b.options.some((o) => o.value === v))
-    );
-  if (a.type === "array")
-    return a.type === b.type && all(value, (item) => fits(a.of, b.of, item));
-  if (a.type === "object")
-    return a.type === b.type && fieldsFit(a.fields, b.fields, value);
-  if (a.type === "tree")
-    return (
-      a.type === b.type &&
-      childrenKey(a) === childrenKey(b) &&
-      all(value, (node) => nodeFits(a, b, node))
-    );
-  if (a.type === "reference")
-    return a.type === b.type && a.collection === b.collection;
-  return a.type === b.type;
+  if (a.type !== b.type) return false;
+  // `b` is the same type of field as `a`, which TypeScript can't tell.
+  switch (a.type) {
+    case "select":
+    case "multiselect":
+      return [value].flat().every((v) => isOption(b as typeof a, v));
+    case "array":
+      return all(value, (item) => fits(a.of, (b as typeof a).of, item));
+    case "object":
+      return fieldsFit(a.fields, (b as typeof a).fields, value);
+    case "tree":
+      return (
+        childrenKey(a) === childrenKey(b as typeof a) &&
+        all(value, (node) => nodeFits(a, b as typeof a, node))
+      );
+    case "reference":
+      return a.collection === (b as typeof a).collection;
+    case "date":
+      return !!(b as typeof a).time || !String(value).includes("T");
+    case "datetime":
+      return datetimeStorage(a) === datetimeStorage(b as typeof a);
+    default:
+      return true;
+  }
 }
 
 const all = (value: unknown, test: (item: unknown) => boolean) =>
@@ -224,10 +246,9 @@ export function switchTemplate({
   setTemplate(col, data, to, saved.data);
   for (const [key, field] of Object.entries(schema)) {
     const from = left.find((held) => gives(col, held, schema, key));
-    let value = from
-      ? from.state.data[key]
-      : adopted(key, field, stray, filePath);
-    if (!from && value === undefined) value = filled[key] = defaults[key];
+    if (!from)
+      filled[key] = adopted(key, field, stray, filePath) ?? defaults[key];
+    const value = from ? from.state.data[key] : filled[key];
     if (value !== undefined) data[key] = value;
   }
   for (const key of Object.keys(stray))
@@ -241,7 +262,7 @@ export function switchTemplate({
   };
 }
 
-/** Whether a value is a default that nobody has changed. */
+/** Whether a value is one that a switch gave and nobody has changed. */
 const isUntouched = ({ state, filled }: Held, key: string) =>
   Object.hasOwn(filled, key) && deepEqual(filled[key], state.data[key]);
 
@@ -309,7 +330,7 @@ function setTemplate(
   const key = templateKey(col);
   const unsaid = saved[key] === undefined && to === col.defaultTemplate;
   if (to === undefined || unsaid) delete data[key];
-  else data[key] = to;
+  else data[key] = String(saved[key]) === to ? saved[key] : to;
 }
 
 /** `data` with the keys `saved` has first, in its order. */
@@ -350,19 +371,11 @@ const isWorthKeeping = (field: Field, value: unknown) =>
 export function removedByTemplate(
   col: CollectionConfig,
   saved: EntryState,
-  data: Data,
+  state: EntryState,
   shelf: Shelf,
 ): string[] {
-  const after = entryCollection(col, null, data);
-  const held: Held[] = [
-    {
-      name: entryTemplate(col, null, saved.data) ?? "",
-      state: saved,
-      filled: {},
-    },
-    ...shelf.left,
-  ];
-  const removed = held.flatMap((h) =>
+  const after = entryCollection(col, null, state.data);
+  const removed = shelf.left.flatMap((h) =>
     Object.entries(applyTemplate(col, h.name).schema)
       .filter(
         ([key, field]) =>
@@ -375,8 +388,11 @@ export function removedByTemplate(
   for (const [key, value] of Object.entries(strayValues(col, saved.data)))
     if (after.schema[key] && !shaped(after.schema[key], value))
       removed.push(fieldLabel(key, after.schema[key]));
-  const bodied = held.find(
-    ({ name, state }) => hasBody(col, name) && state.body.trim(),
+  const bodied = shelf.left.find(
+    (h) =>
+      hasBody(col, h.name) &&
+      h.state.body.trim() &&
+      h.state.body !== state.body,
   );
   if (after.body === false && bodied) {
     const { body } = applyTemplate(col, bodied.name);
@@ -392,12 +408,12 @@ export interface TemplateOption {
 
 /**
  * The template picker's choices. "No template" is one where the collection
- * has no default, and a saved name that isn't a choice (a template since
- * renamed, say) is listed too, so the picker shows what the file says.
+ * has no default, and a name in the file that isn't a choice (a template
+ * since renamed, say) is listed too, until another is saved.
  */
 export function templateOptions(
   col: CollectionConfig,
-  data: Data,
+  saved: Data,
 ): TemplateOption[] {
   const options = offeredTemplates(col).map(([value]) => ({
     value,
@@ -406,7 +422,7 @@ export function templateOptions(
   if (!options.length) return [];
   if (col.defaultTemplate === undefined)
     options.unshift({ value: "", label: "No template" });
-  const value = pickedTemplate(col, data);
+  const value = pickedTemplate(col, saved);
   if (!options.some((o) => o.value === value))
     options.push({ value, label: `Unknown template “${value}”` });
   return options;

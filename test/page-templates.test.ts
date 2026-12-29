@@ -16,10 +16,10 @@ import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
 import { buildIndex } from "../src/integration/build-index.js";
 import {
-  EMPTY_SHELF,
   newEntryData,
   newEntryShelf,
   removedByTemplate,
+  savedEntryShelf,
   switchTemplate,
   templateOptions,
 } from "../src/ui/pages/entry-template.js";
@@ -82,6 +82,17 @@ describe("entryTemplate", () => {
     expect(entryTemplate(col, "v10", {})).toBe("a");
   });
 
+  it("compares a list's ids as they are, and numbers by name", () => {
+    const col = pages({
+      path: "src/releases.yaml",
+      defaultTemplate: undefined,
+      templates: { a: { slugs: ["1.2"] }, 404: {} },
+    });
+    expect(entryTemplate(col, "1.2", {})).toBe("a");
+    expect(entryTemplate(col, "12", {})).toBeUndefined();
+    expect(entryTemplate(col, "x", { template: 404 })).toBe("404");
+  });
+
   it("gives none for a name that isn't a choice", () => {
     for (const template of ["home", "gone", "constructor", 3])
       expect(entryTemplate(pages(), "about", { template })).toBe(undefined);
@@ -128,7 +139,7 @@ describe("switchTemplate", () => {
   ) {
     let now: ReturnType<typeof switchTemplate> = {
       state: entry,
-      shelf: EMPTY_SHELF,
+      shelf: savedEntryShelf(col, entry),
     };
     for (const to of names)
       now = switchTemplate({
@@ -143,7 +154,7 @@ describe("switchTemplate", () => {
   /** What saving would leave out after those switches. */
   function removed(col: CollectionConfig, entry: State, ...names: string[]) {
     const { state, shelf } = visit(col, entry, ...names);
-    return removedByTemplate(col, entry, state.data, shelf);
+    return removedByTemplate(col, entry, state, shelf);
   }
   const only = (templates: CollectionConfig["templates"]) =>
     pages({ defaultTemplate: undefined, templates });
@@ -214,7 +225,7 @@ describe("switchTemplate", () => {
     let now = switchTemplate({
       ...args,
       state: entry,
-      shelf: EMPTY_SHELF,
+      shelf: savedEntryShelf(col, entry),
       to: "b",
       saved: entry,
     });
@@ -330,6 +341,56 @@ describe("switchTemplate", () => {
     }
   });
 
+  it("goes back to the saved values from a draft of another template", () => {
+    const col = only({
+      a: { schema: { x: fields.text() } },
+      b: { body: false },
+    });
+    const saved = { data: { template: "a", x: "hello" }, body: "Text" };
+    const { state } = switchTemplate({
+      col,
+      state: { data: { template: "b" }, body: "" },
+      shelf: savedEntryShelf(col, saved),
+      to: "a",
+      saved,
+      filePath: "",
+    });
+    expect(state).toEqual(saved);
+  });
+
+  it("doesn't list what saving keeps", () => {
+    const col = only({
+      a: { body: false },
+      b: { schema: { offer: fields.text() } },
+    });
+    const entry = { data: { template: "a", offer: "stray" }, body: "Hidden" };
+    expect(through(col, entry, "b", "a")).toEqual(entry);
+    expect(removed(col, entry, "b", "a")).toEqual([]);
+  });
+
+  it("carries dates and times only in the same form", () => {
+    const col = only({
+      a: {
+        schema: {
+          at: fields.datetime({ storage: "iso" }),
+          on: fields.date({ time: "optional" }),
+        },
+      },
+      b: { schema: { at: fields.datetime(), on: fields.date() } },
+    });
+    const entry = (on: string) => ({
+      data: { template: "a", at: "2026-06-14T14:00:00.000Z", on },
+      body: "",
+    });
+    expect(through(col, entry("2026-06-14T10:00"), "b").data).toEqual({
+      template: "b",
+    });
+    expect(through(col, entry("2026-06-14"), "b").data).toEqual({
+      template: "b",
+      on: "2026-06-14",
+    });
+  });
+
   it("lists what was typed since the last save", () => {
     const col = only({
       a: { schema: { lead: fields.text() } },
@@ -340,12 +401,12 @@ describe("switchTemplate", () => {
     const { state, shelf } = switchTemplate({
       col,
       state: typed,
-      shelf: EMPTY_SHELF,
+      shelf: savedEntryShelf(col, blank),
       to: "n",
       saved: blank,
       filePath: "",
     });
-    expect(removedByTemplate(col, blank, state.data, shelf)).toEqual([
+    expect(removedByTemplate(col, blank, state, shelf)).toEqual([
       "Lead",
       "Content",
     ]);

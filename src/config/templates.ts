@@ -20,15 +20,20 @@ export const pageSlug = (slug: string): string =>
     .replace(/\/index$/, "")
     .replaceAll(".", "");
 
+/** Whether two slugs are the same entry's; a list's ids aren't pages. */
+const isSameEntry = (col: CollectionConfig, a: string, b: string) =>
+  col.path.includes("*")
+    ? pageSlug(a) === pageSlug(b)
+    : a.toLowerCase() === b.toLowerCase();
+
 /** The template fixed to `slug`, or to a slug of the same page. */
 export function fixedTemplate(
   col: CollectionConfig,
   slug: string | null,
 ): string | undefined {
   if (slug === null) return undefined;
-  const s = pageSlug(slug);
   return Object.entries(col.templates ?? {}).find(([, template]) =>
-    template.slugs?.some((fixed) => pageSlug(fixed) === s),
+    template.slugs?.some((fixed) => isSameEntry(col, fixed, slug)),
   )?.[0];
 }
 
@@ -57,7 +62,9 @@ export function entryTemplate(
   const saved = data[templateKey(col)];
   if (saved === undefined || saved === null || saved === "")
     return col.defaultTemplate;
-  return offeredTemplates(col).find(([name]) => name === saved)?.[0];
+  // YAML reads an unquoted `404` as a number.
+  const wanted = typeof saved === "number" ? String(saved) : saved;
+  return offeredTemplates(col).find(([name]) => name === wanted)?.[0];
 }
 
 /**

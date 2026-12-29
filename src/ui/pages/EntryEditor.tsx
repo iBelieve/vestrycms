@@ -96,7 +96,7 @@ import {
   newEntryData,
   pickedTemplate,
   removedByTemplate,
-  EMPTY_SHELF,
+  savedEntryShelf,
   newEntryShelf,
   type Shelf,
   switchTemplate,
@@ -705,7 +705,7 @@ function TemplateField({
   const { doc, template } = form;
   const { data } = doc.state;
   const fixed = fixedTemplate(collection, form.slug);
-  const options = templateOptions(collection, data);
+  const options = templateOptions(collection, doc.savedState.data);
   if (fixed === undefined && !options.length) return null;
   const hint =
     template !== undefined && collection.templates?.[template]?.description;
@@ -745,7 +745,7 @@ function TemplateField({
           removed={removedByTemplate(
             collection,
             doc.savedState,
-            data,
+            doc.state,
             doc.shelf,
           )}
         />
@@ -888,7 +888,10 @@ function useDocument(
       body: draft?.body ?? initial.body,
     },
     uploads: draft?.uploads ?? {},
-    shelf: kind === "collection" && !entry ? newEntryShelf(col) : EMPTY_SHELF,
+    shelf:
+      kind === "collection" && !entry
+        ? newEntryShelf(col)
+        : savedEntryShelf(col, initial),
   }));
   // The form as it stands, kept here too so that a save finishing reads
   // every change, including one made since the last render.
@@ -954,7 +957,10 @@ function useDocument(
     setInitial({ data, body: sent.state.body });
     change((f) => ({
       ...(f.state.data === sent.state.data
-        ? { state: { ...f.state, data }, shelf: EMPTY_SHELF }
+        ? {
+            state: { ...f.state, data },
+            shelf: savedEntryShelf(col, { data, body: sent.state.body }),
+          }
         : { state: f.state, shelf: f.shelf }),
       uploads: unsent(f.uploads, sent),
     }));
