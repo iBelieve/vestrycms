@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -481,7 +482,8 @@ export function Menu({
   const ref = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{
-    top: number;
+    top?: number;
+    bottom?: number;
     left?: number;
     right?: number;
   } | null>(null);
@@ -498,6 +500,21 @@ export function Menu({
         : { top: r.bottom + 6, left: r.left },
     );
   }, [align]);
+
+  // A menu that would run off the bottom of the window opens upwards, if
+  // there is more room there.
+  useLayoutEffect(() => {
+    const anchor = ref.current?.getBoundingClientRect();
+    const panel = panelRef.current?.getBoundingClientRect();
+    if (!anchor || !panel || pos?.top === undefined) return;
+    const below = window.innerHeight - anchor.bottom;
+    if (panel.bottom > window.innerHeight && anchor.top > below)
+      setPos({
+        ...pos,
+        top: undefined,
+        bottom: window.innerHeight - anchor.top + 6,
+      });
+  }, [pos]);
 
   useEffect(() => {
     if (!open) return;
@@ -542,11 +559,7 @@ export function Menu({
       {open &&
         pos &&
         createPortal(
-          <div
-            ref={panelRef}
-            className="v-menu__panel v-portal"
-            style={{ top: pos.top, left: pos.left, right: pos.right }}
-          >
+          <div ref={panelRef} className="v-menu__panel v-portal" style={pos}>
             {children(close)}
           </div>,
           document.body,

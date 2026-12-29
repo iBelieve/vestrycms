@@ -16,6 +16,18 @@ while Vestry is below 1.0, a minor version may change behaviour.
   YAML and JSON (and applies `insertFinalNewline` itself). Files matching
   its `ignorePatterns` or `.prettierignore` are saved as written.
   `format: "oxfmt"` or `format: "prettier"` names the formatter.
+- **Mixed blocks.** `fields.blocks` is a list whose items are of different
+  kinds, such as the sections of a page, each with its own fields. The
+  editor picks the kind from a menu, and an item is stored flat with its
+  kind under `type` (or `typeKey`).
+
+### Fixed
+
+- Removing or duplicating an item of a list no longer opens a different
+  item than the one being edited.
+- A menu that would run off the bottom of the window opens upwards.
+- Images in the nodes of a `tree` field show in the editor when no other
+  field or asset container uses their directory.
 
 ### Changed
 

@@ -721,6 +721,17 @@ function readOnlyField(field: Field): Field {
       return { ...field, readOnly: true, fields: readOnlySchema(field.fields) };
     case "array":
       return { ...field, readOnly: true, of: readOnlyField(field.of) };
+    case "blocks":
+      return {
+        ...field,
+        readOnly: true,
+        types: Object.fromEntries(
+          Object.entries(field.types).map(([name, type]) => [
+            name,
+            { ...type, fields: readOnlySchema(type.fields) },
+          ]),
+        ),
+      };
     default:
       return { ...field, readOnly: true };
   }
