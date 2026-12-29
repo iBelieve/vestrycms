@@ -7,6 +7,14 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 ### Added
 
+- **Page templates.** A collection's `templates` give its entries different
+  fields: each adds its own `schema` to the shared one, and can replace
+  `sections` and `body`. A template with `slugs` is fixed to those entries;
+  editors choose from the others, and the choice is saved in the file
+  (`template`, or the key `templateField` names). `defaultTemplate` is for
+  new entries and files that name none. Switching keeps the values both
+  templates have a field for, and the editor lists what saving removes.
+  `vestrycms/config` exports `entryTemplate` and `applyTemplate`.
 - **Oxfmt.** A project that formats with
   [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) (an Oxfmt config at its
   root, or `oxfmt` in its `package.json`) has its files formatted as `oxfmt`

@@ -288,7 +288,7 @@ endpoint.
 - Uploads chosen from an image/file field are committed together with the
   entry in one commit.
 
-## Templates
+## Address and slug templates
 
 `slug.template`, `previewUrl` and `commitMessage` are templates with
 `{field}` placeholders (`{meta.kind}` reaches into an object). A filter
@@ -417,6 +417,63 @@ the slug or date would move it. A slug
 template that leaves the date out still gets it as a prefix. On the site, read the
 date from the entry id (`entry.id.slice(0, 10)`). One such field per
 collection, at the top level of the schema, without `time`.
+
+## Page templates
+
+Entries of one collection can have different fields. `schema` holds the
+fields every entry has, and each of the collection's `templates` adds its
+own:
+
+```ts
+pages: collection({
+  label: "Pages",
+  path: "src/content/pages/**.mdx",
+  schema: { title: fields.text({ required: true }), description: fields.textarea() },
+  defaultTemplate: "standard",
+  templates: {
+    home: { slugs: ["index"], schema: { hero: fields.object({ … }) }, body: false },
+    about: { slugs: ["about"], schema: { team: fields.array({ … }) } },
+    standard: { label: "Standard page", schema: { banner: fields.boolean() } },
+    landing: { label: "Landing page", schema: { offer: fields.text() } },
+  },
+}),
+```
+
+- **A template with `slugs` is fixed to those entries.** They always use it
+  and no other entry can. Their files don't name it. As with
+  `reservedSlugs`, those entries can't be renamed or deleted, and no other
+  entry can take their slugs (slugs under them, `about/team`, stay free), so
+  add their files to the repository yourself.
+- **The others are a choice**, in the editor's Template box, for new entries
+  and existing ones. The choice is saved in the file as `template: landing`;
+  `templateField` names another key.
+- **`defaultTemplate`** is what new entries start with, and what an entry
+  whose file names no template uses. Without it, entries can have no
+  template, and show only the shared fields.
+
+A template can also set `label`, `description` (shown under the Template
+box), and `sections` and `body`, which replace the collection's. Fields that
+`sections` leaves out fall into the "Details" card as usual. A template
+can't repeat a shared field's key, but two templates can use the same one.
+The collection's own settings (`status`, and the id of a list in one file)
+and a date kept in the file name need shared fields. `columns` can list
+`"template"` to show each entry's template.
+
+Switching an entry's template keeps every value that fits the new template:
+one it has a field of the same key and type for. A select must offer the
+option chosen, and an object, or a list's items, can't hold anything that only
+one of the templates has a field for. The old template's other fields, and the
+body if the new template has none, leave the file when the entry is saved. The
+editor lists them first, and switching back before saving restores them. A key
+that neither template has a field for always stays.
+
+Vestry decides which fields to show; the site still picks the component that
+renders the page. `entryTemplate`, from `vestrycms/config`, gives the name
+of the template an entry uses, a fixed or default one included:
+
+```ts
+const name = entryTemplate(config.collections.pages, entry.id, entry.data);
+```
 
 ## Editor sections
 
@@ -951,7 +1008,9 @@ be saved under, so renaming an entry to one of them shows the field. New
 entries don't take its `default`, and saving another entry doesn't check
 its value. A nested field, a singleton's or a component prop can't set
 `entries`, and nor can a field every entry has: the title, the status
-field, a date kept in the file name or an `autoUpdate` datetime.
+field, a date kept in the file name or an `autoUpdate` datetime. For
+entries with several fields of their own, see
+[Page templates](#page-templates).
 
 `fields.array` takes the item field and then its options,
 `fields.array(fields.text(), { addLabel: "Add tag" })`, or a single options

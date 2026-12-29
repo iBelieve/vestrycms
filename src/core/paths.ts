@@ -1,3 +1,4 @@
+import { fixedTemplate } from "../config/templates.js";
 import type {
   CollectionConfig,
   EntryFormat,
@@ -181,13 +182,17 @@ export function pinnedEntries(c: CollectionConfig): PinnedEntry[] {
 }
 
 /**
- * Whether `slug` is one of the collection's `reservedSlugs`, ignoring case:
+ * Whether `slug` is one of the collection's `reservedSlugs`, or has a
+ * template fixed to it, ignoring case:
  * `Index.mdx` is the same file as `index.mdx` on a case-insensitive disk,
  * and Astro lowercases content ids.
  */
 export function isReservedSlug(c: CollectionConfig, slug: string): boolean {
   const s = slug.toLowerCase();
-  return c.reservedSlugs?.some((r) => r.toLowerCase() === s) ?? false;
+  return (
+    (c.reservedSlugs?.some((r) => r.toLowerCase() === s) ?? false) ||
+    fixedTemplate(c, slug) !== undefined
+  );
 }
 
 /**
