@@ -74,6 +74,54 @@ const field = (label: string) =>
     .closest(".v-field") as HTMLElement;
 const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 
+describe("a read-only list", () => {
+  it("opens its items but changes nothing", async () => {
+    const user = userEvent.setup();
+    await openPanel(
+      defineConfig({
+        repo: { owner: "o", name: "r" },
+        collections: {
+          pages: collection({
+            label: "Pages",
+            path: "src/content/pages/*.json",
+            schema: {
+              title: fields.text(),
+              modules: fields.blocks({
+                readOnly: true,
+                types: { note: { fields: { text: fields.text() } } },
+              }),
+              tags: fields.array(fields.text(), { readOnly: true }),
+            },
+          }),
+        },
+      }),
+      {
+        url: "/collections/pages/a",
+        files: {
+          "src/content/pages/a.json": JSON.stringify({
+            title: "A",
+            modules: [
+              { type: "note", text: "One" },
+              { type: "note", text: "Two" },
+            ],
+            tags: ["x", "y"],
+          }),
+        },
+      },
+    );
+    await screen.findByText("Modules", { selector: "label" });
+    await user.click(screen.getByText("One"));
+    expect(input("Text").readOnly).toBe(true);
+    expect(screen.getByDisplayValue<HTMLInputElement>("x").readOnly).toBe(true);
+    for (const label of ["Modules", "Tags"])
+      for (const button of within(field(label)).getAllByRole<HTMLButtonElement>(
+        "button",
+        { name: /^(Add|Move|Duplicate|Remove)/ },
+      ))
+        expect(button.disabled).toBe(true);
+  });
+});
+
 describe("a list of mixed blocks", () => {
   const blocksConfig = defineConfig({
     repo: { owner: "o", name: "r" },

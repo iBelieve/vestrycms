@@ -46,6 +46,8 @@ import {
   IMAGE_EXTENSIONS,
   isImagePath,
   newBlock,
+  readOnlyField,
+  readOnlySchema,
   summarize,
   summarizeBlock,
   titleCase,
@@ -939,6 +941,7 @@ function ListInput({
   addButton: (add: (item: unknown) => void, disabled: boolean) => ReactNode;
 }) {
   const { field, onChange, ctx } = props;
+  const readOnly = Boolean(field.readOnly);
   const items = Array.isArray(props.value) ? (props.value as unknown[]) : [];
   const [openId, setOpenId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -1002,7 +1005,7 @@ function ListInput({
         icon
         title="Move up"
         onClick={() => move(i, i - 1)}
-        disabled={i === 0}
+        disabled={readOnly || i === 0}
       >
         <ChevronUp />
       </Button>
@@ -1012,7 +1015,7 @@ function ListInput({
         icon
         title="Move down"
         onClick={() => move(i, i + 1)}
-        disabled={i === items.length - 1}
+        disabled={readOnly || i === items.length - 1}
       >
         <ChevronDown />
       </Button>
@@ -1051,6 +1054,7 @@ function ListInput({
               icon
               title="Duplicate"
               onClick={() => duplicate(i)}
+              disabled={readOnly}
             >
               <Copy />
             </Button>
@@ -1060,6 +1064,7 @@ function ListInput({
               icon
               title="Remove"
               onClick={() => remove(i)}
+              disabled={readOnly}
             >
               <Trash />
             </Button>
@@ -1084,7 +1089,7 @@ function ListInput({
         <FieldInput
           fieldKey={`${props.fieldKey}.${i}`}
           path={`${props.path}.${i}`}
-          field={of}
+          field={readOnly ? readOnlyField(of) : of}
           value={items[i]}
           onChange={(v) => setItem(i, v)}
           errors={props.errors}
@@ -1101,6 +1106,7 @@ function ListInput({
           icon
           title="Remove"
           onClick={() => remove(i)}
+          disabled={readOnly}
         >
           <Trash />
         </Button>
@@ -1143,17 +1149,24 @@ function ListInput({
                   key={ids[i]}
                   id={ids[i]}
                   className={rowClass(i)}
-                  disabled={field.readOnly}
+                  disabled={readOnly}
                 >
                   {(handle) =>
                     form ? (
                       <>
                         {formHeader(i, form, open, handle)}
                         {open && (
-                          <div className="v-list__body">
+                          <fieldset
+                            className="v-list__body"
+                            disabled={readOnly}
+                          >
                             {form.schema ? (
                               <FieldSet
-                                schema={form.schema}
+                                schema={
+                                  readOnly
+                                    ? readOnlySchema(form.schema)
+                                    : form.schema
+                                }
                                 values={isValues(item) ? item : {}}
                                 onChange={(update) => updateItem(i, update)}
                                 errors={props.errors}
@@ -1166,7 +1179,7 @@ function ListInput({
                                 kept as it is.
                               </div>
                             )}
-                          </div>
+                          </fieldset>
                         )}
                       </>
                     ) : (
@@ -1208,7 +1221,7 @@ function ListInput({
           update([...items, item], [...ids, id]);
           setOpenId(id);
         },
-        field.max !== undefined && items.length >= field.max,
+        readOnly || (field.max !== undefined && items.length >= field.max),
       )}
     </div>
   );

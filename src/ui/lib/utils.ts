@@ -185,6 +185,39 @@ export const newBlock = (field: BlocksField, name: string) => ({
   ...defaultValues(field.types[name].fields),
 });
 
+/**
+ * `schema` with every field read-only, nested ones included, for a
+ * read-only collection or list.
+ */
+export function readOnlySchema(schema: Schema): Schema {
+  return Object.fromEntries(
+    Object.entries(schema).map(([key, field]) => [key, readOnlyField(field)]),
+  );
+}
+
+export function readOnlyField(field: Field): Field {
+  switch (field.type) {
+    case "object":
+    case "tree":
+      return { ...field, readOnly: true, fields: readOnlySchema(field.fields) };
+    case "array":
+      return { ...field, readOnly: true, of: readOnlyField(field.of) };
+    case "blocks":
+      return {
+        ...field,
+        readOnly: true,
+        types: Object.fromEntries(
+          Object.entries(field.types).map(([name, type]) => [
+            name,
+            { ...type, fields: readOnlySchema(type.fields) },
+          ]),
+        ),
+      };
+    default:
+      return { ...field, readOnly: true };
+  }
+}
+
 export interface ValidationError {
   path: string;
   message: string;

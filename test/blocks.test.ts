@@ -11,8 +11,12 @@ import {
   toEditorValues,
   toStoredValues,
 } from "../src/core/values.js";
-import { newBlock, summarizeBlock, validate } from "../src/ui/lib/utils.js";
-import { readOnlySchema } from "../src/ui/pages/entry-editing.js";
+import {
+  readOnlySchema,
+  newBlock,
+  summarizeBlock,
+  validate,
+} from "../src/ui/lib/utils.js";
 
 const modules = fields.blocks({
   typeKey: "_type",

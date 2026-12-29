@@ -974,6 +974,9 @@ button.v-chrome__chip:hover {
   color: var(--v-text-muted);
 }
 .v-list__body {
+  margin: 0;
+  border: 0;
+  min-width: 0;
   padding: 12px 14px 14px;
   border-top: 1px solid var(--v-border);
   background: var(--v-surface-muted);
@@ -1347,7 +1350,8 @@ button.v-chrome__chip:hover {
   border-radius: var(--v-radius);
   box-shadow: var(--v-shadow-lg);
   padding: 6px;
-  z-index: 80;
+  /* Above a dialog, whose fields can open one. */
+  z-index: 95;
   max-height: 360px;
   overflow: auto;
   /* Scrolling past the end of a long panel mustn't scroll the page, which
