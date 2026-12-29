@@ -339,6 +339,33 @@ export interface FieldSection {
 
 export type EditorSection = FieldSection | "body";
 
+/**
+ * A named kind of entry within a collection, with fields of its own (see
+ * `CollectionConfig.templates`).
+ */
+export interface EntryTemplate {
+  /** Shown to editors. Defaults to a title-cased version of the name. */
+  label?: string;
+  /** Help text shown under the template picker. */
+  description?: string;
+  /**
+   * Fields these entries have besides the collection's. A key can't be one
+   * of the shared `schema`'s; two templates may use the same key.
+   */
+  schema?: Schema;
+  /** Sections for these entries, in place of the collection's. */
+  sections?: EditorSection[];
+  /** Body settings for these entries, in place of the collection's. */
+  body?: BodyConfig | false;
+  /**
+   * Fixes the template to these entries, by slug (`["about"]`). They always
+   * use it, no other entry can, and nothing about it is saved in the file.
+   * Like `reservedSlugs`, the slugs can't be renamed, deleted or taken by
+   * another entry.
+   */
+  slugs?: string[];
+}
+
 export interface CollectionConfig {
   label: string;
   /** Singular label, e.g. "Sermon". */
@@ -354,7 +381,22 @@ export interface CollectionConfig {
   path: string;
   /** Defaults to the file extension of `path`. */
   format?: EntryFormat;
+  /** The entries' fields; with `templates`, the ones every entry has. */
   schema: Schema;
+  /**
+   * Kinds of entries with different fields, by name: `schema` holds what
+   * every entry has, and each template adds its own. A template with `slugs`
+   * is fixed to those entries. Editors choose from the others, and the
+   * choice is saved in the file under `templateField`.
+   */
+  templates?: Record<string, EntryTemplate>;
+  /** The frontmatter key an entry's template is saved under. Defaults to "template". */
+  templateField?: string;
+  /**
+   * The template new entries start with, and entries whose file names none
+   * use. Without it, an entry can have no template, only the shared fields.
+   */
+  defaultTemplate?: string;
   /**
    * Body configuration for `md`/`mdx` collections. Set to `false` to hide the
    * body editor (e.g. for data-only collections).

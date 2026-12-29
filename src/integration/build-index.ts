@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { entryCollection } from "../config/templates.js";
 import type { VestryConfig } from "../config/types.js";
 import { parseEntry } from "../core/entries.js";
 import { makeExcerpt } from "../core/excerpt.js";
@@ -31,14 +32,19 @@ export async function buildIndex(
     const dir = path.join(root, pattern.directory);
     for (const rel of await walk(dir)) {
       const repoPath = normalizePath(`${pattern.directory}/${rel}`);
-      if (slugFromPath(pattern, repoPath) === null) continue;
+      const slug = slugFromPath(pattern, repoPath);
+      if (slug === null) continue;
       try {
         const buf = await fs.readFile(path.join(dir, rel));
         const text = buf.toString("utf8");
         const parsed = parseEntry(format, text);
         files[repoPath] = {
           sha: await gitBlobSha(new Uint8Array(buf)),
-          data: JSON.parse(JSON.stringify(summaryData(col, parsed.data))),
+          data: JSON.parse(
+            JSON.stringify(
+              summaryData(entryCollection(col, slug, parsed.data), parsed.data),
+            ),
+          ),
           excerpt: makeExcerpt(parsed.body),
           hasBody: parsed.body.trim().length > 0,
         };
