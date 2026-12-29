@@ -28,6 +28,12 @@ while Vestry is below 1.0, a minor version may change behaviour.
   kinds, such as the sections of a page, each with its own fields. The
   editor picks the kind from a menu, and an item is stored flat with its
   kind under `type` (or `typeKey`).
+- **Astro content collections from the Vestry config.** `contentCollection`
+  and `contentSingleton`, from the new `vestrycms/astro`, give Astro's
+  `defineCollection` its loader and a typed Zod schema, so a site no longer
+  declares its fields a second time in `src/content.config.ts`. Page
+  templates and mixed blocks become unions, and `extend` adds or replaces
+  fields.
 
 ### Fixed
 
@@ -39,6 +45,11 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 ### Changed
 
+- **The config keeps its types.** `fields.*`, `collection`, `singleton` and
+  `defineConfig` return types that remember the fields and options they were
+  given. A site's own code that assigns one field or collection to a variable
+  typed from another may need a wider type, such as `TextField` or
+  `CollectionConfig`.
 - **Prettier is detected from the project's config or `package.json`**
   (a Prettier config, or `prettier` in `dependencies` or
   `devDependencies`), not from whether it can be resolved, so a Prettier

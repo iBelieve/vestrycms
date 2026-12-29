@@ -321,7 +321,7 @@ describe("the title", () => {
   });
 
   it("heads the fields card when a main section shows nothing", async () => {
-    const authors = config.collections!.authors;
+    const authors = config.collections.authors;
     await openPanel(
       defineConfig({
         ...config,
@@ -344,7 +344,7 @@ describe("the title", () => {
   });
 
   it("takes its field's settings like any field", async () => {
-    const authors = config.collections!.authors;
+    const authors = config.collections.authors;
     await openPanel(
       defineConfig({
         ...config,

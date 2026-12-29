@@ -489,7 +489,7 @@ describe("sorting", () => {
         ...sortConfig,
         collections: {
           pages: {
-            ...sortConfig.collections!.pages,
+            ...sortConfig.collections.pages,
             sort: { field: "order", direction: "desc" },
           },
         },

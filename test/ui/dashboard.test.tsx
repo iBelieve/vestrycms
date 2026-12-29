@@ -108,7 +108,7 @@ describe("the dashboard", () => {
   });
 
   it("leaves collections with dashboard: false off the dashboard", async () => {
-    const { posts, faqs, days } = recentConfig.collections!;
+    const { posts, faqs, days } = recentConfig.collections;
     await openPanel(
       {
         ...recentConfig,

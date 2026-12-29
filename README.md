@@ -412,8 +412,10 @@ with it; add a redirect if the old address matters. The Slug box then holds
 only the part after the date. With a `previewUrl`, the page's address
 shows under the entry's title, and the Slug box notes where an edit to
 the slug or date would move it. A slug
-template that leaves the date out still gets it as a prefix. On the site, read the
-date from the entry id (`entry.id.slice(0, 10)`). One such field per
+template that leaves the date out still gets it as a prefix. On the site, the
+[generated content collection](#astro-content-collections) has the date in
+`entry.data`; with one written by hand, read it from the entry id
+(`entry.id.slice(0, 10)`). One such field per
 collection, at the top level of the schema, without `time`.
 
 ## Page templates
@@ -470,6 +472,87 @@ of the template an entry uses, a fixed or default one included:
 ```ts
 const name = entryTemplate(config.collections.pages, entry.id, entry.data);
 ```
+
+## Astro content collections
+
+`vestrycms/astro` builds Astro's content collections from the Vestry config,
+so each field is declared once:
+
+```ts
+// src/content.config.ts
+import { defineCollection } from "astro:content";
+import { contentCollection, contentSingleton } from "vestrycms/astro";
+import vestry from "../vestry.config";
+
+export const collections = {
+  posts: defineCollection(contentCollection(vestry.collections.posts)),
+  home: defineCollection(contentSingleton(vestry.singletons.home)),
+};
+```
+
+`path` gives the loader and `schema` the Zod schema, and `entry.data` is
+typed from the fields. An entry's id is its slug in Vestry, exactly as the
+file is named: Astro's own default lowercases it and drops dots. A
+singleton is a collection of one, whose id is its file's name
+(`getEntry("home", "home")`).
+
+What each field gives:
+
+| Field                                              | Value                                                  |
+| -------------------------------------------------- | ------------------------------------------------------ |
+| `image` stored relative to the entry (the default) | What Astro's `image()` gives                           |
+| `image` stored another way, `file`                 | Text, as in the file                                   |
+| `date`, `datetime` with `storage: "iso"`           | `Date`                                                 |
+| `date` with `time`, other `datetime`s              | Text (`2026-06-14T09:00`), since it has no time zone   |
+| `select`, `multiselect`                            | One of the options' values, or a list of them          |
+| `reference`                                        | `{ collection, id }`, for `getEntry`                   |
+| `blocks`                                           | A list of a union, told apart by `type` (or `typeKey`) |
+| `date` with `storeIn: "filename"`                  | `Date`, from the file's name                           |
+
+A field is optional, and may be `undefined`, unless it is `required: true`. A
+field cleared in the control panel (`""` or `null`) counts as missing.
+Limits such as `maxLength`, `pattern`, `min` and `max` are checked too, so
+the build accepts what the control panel lets an editor save. `default` is
+only for new entries, and is not filled in here. A `required` field with
+`entries` is typed as always there, but can be missing from other entries.
+
+With [page templates](#page-templates), `entry.data` is a union told apart by
+`entry.data.template` (or `templateField`), which is filled in for entries
+whose template is fixed or the default. An entry that names a template it
+can't use fails the build.
+
+**Changing the result.** `extend` adds fields Vestry doesn't list, or
+replaces generated ones. Its `fields` are the generated schemas, to build on:
+
+```ts
+import { z } from "astro/zod";
+
+contentCollection(vestry.collections.posts, {
+  extend: ({ fields, image }) => ({
+    tags: fields.tags.transform((tags) => tags ?? []),
+    legacyBanner: image().optional(),
+    order: z.number().optional(),
+  }),
+});
+```
+
+With templates, `extend` applies to every entry and `fields` has the shared
+fields.
+
+**Keeping the types.** The types come from the `fields.*` calls and from
+wrapping collections in `collection`, singletons in `singleton` and the
+config in `defineConfig`. A helper of your own that takes `required` as a
+plain boolean hides it from TypeScript, and the field is then typed as
+optional; make it generic instead:
+
+```ts
+const image = <R extends boolean = false>(options: { required?: R } = {}) =>
+  fields.image({ directory: "src/assets/images", ...options });
+```
+
+Name Astro's collections as in the Vestry config, since references use those
+names. `vestry.config.ts` itself must not import `vestrycms/astro` or
+anything else of Astro's: it is also bundled for the control panel.
 
 ## Editor sections
 
@@ -671,7 +754,8 @@ modules:
 ```
 
 `typeKey` changes that key (`typeKey: "_type"`); no block's fields can use
-it. In Astro's content schema the list is a discriminated union:
+it. The [generated content schema](#astro-content-collections) makes the list
+a union told apart by that key. Written by hand, it is:
 
 ```ts
 modules: z.array(
@@ -1089,6 +1173,10 @@ FC_RUNS=10000 pnpm test      # property tests with 10,000 cases each (default 20
   account's JWT; the Data API answers with canned numbers).
 - `test/templates.test.ts`: `{field|filter}` placeholders in URL and slug
   templates.
+- `test/astro-schema.test.ts`, `test/astro-types.test.ts` and
+  `test/astro-content.test.ts`: the generated content collections, by field
+  type against the control panel's own checks, by TypeScript type, and loaded
+  by Astro in a temporary project.
 - `test/config-validate.test.ts`: the mistakes the config check reports at
   startup.
 - `test/filename-date.test.ts`: dates kept in the file name, renaming on
