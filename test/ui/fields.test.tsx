@@ -74,6 +74,178 @@ const field = (label: string) =>
     .closest(".v-field") as HTMLElement;
 const input = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
 
+describe("a read-only list", () => {
+  it("opens its items but changes nothing", async () => {
+    const user = userEvent.setup();
+    await openPanel(
+      defineConfig({
+        repo: { owner: "o", name: "r" },
+        collections: {
+          pages: collection({
+            label: "Pages",
+            path: "src/content/pages/*.json",
+            schema: {
+              title: fields.text(),
+              modules: fields.blocks({
+                readOnly: true,
+                types: { note: { fields: { text: fields.text() } } },
+              }),
+              tags: fields.array(fields.text(), { readOnly: true }),
+            },
+          }),
+        },
+      }),
+      {
+        url: "/collections/pages/a",
+        files: {
+          "src/content/pages/a.json": JSON.stringify({
+            title: "A",
+            modules: [
+              { type: "note", text: "One" },
+              { type: "note", text: "Two" },
+            ],
+            tags: ["x", "y"],
+          }),
+        },
+      },
+    );
+    await screen.findByText("Modules", { selector: "label" });
+    await user.click(screen.getByText("One"));
+    expect(input("Text").readOnly).toBe(true);
+    expect(screen.getByDisplayValue<HTMLInputElement>("x").readOnly).toBe(true);
+    for (const label of ["Modules", "Tags"])
+      for (const button of within(field(label)).getAllByRole<HTMLButtonElement>(
+        "button",
+        { name: /^(Add|Move|Duplicate|Remove)/ },
+      ))
+        expect(button.disabled).toBe(true);
+  });
+});
+
+describe("a list of mixed blocks", () => {
+  const blocksConfig = defineConfig({
+    repo: { owner: "o", name: "r" },
+    collections: {
+      studies: collection({
+        label: "Studies",
+        path: "src/content/studies/*.md",
+        schema: {
+          title: fields.text(),
+          modules: fields.blocks({
+            addLabel: "Add section",
+            max: 5,
+            types: {
+              heading: {
+                fields: { text: fields.text({ required: true }) },
+              },
+              teamQuote: {
+                label: "Quote",
+                description: "Words from the team",
+                icon: "quote",
+                itemLabel: "name",
+                fields: {
+                  quote: fields.textarea(),
+                  name: fields.text(),
+                  photo: fields.image({ directory: "src/assets/team" }),
+                },
+              },
+            },
+          }),
+        },
+      }),
+    },
+  });
+  const file = "src/content/studies/acme.md";
+  const source = `---
+title: Acme
+modules:
+  - type: heading
+    text: Before
+  - type: teamQuote
+    quote: Great work
+    name: Jane
+    photo: ../../assets/team/jane.png
+  - type: retired
+    html: <b>old</b>
+---
+
+Body
+`;
+  const titles = () =>
+    [...document.querySelectorAll(".v-list__title")].map((e) => e.textContent);
+  const buttons = (name: string) =>
+    within(field("Modules")).getAllByRole("button", { name });
+  const open = () =>
+    openPanel(blocksConfig, {
+      url: "/collections/studies/acme",
+      files: { [file]: source, "src/assets/team/jane.png": "j" },
+    });
+  const save = async (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: /^(Save|Publish)/ }));
+
+  it("adds, edits, moves and removes blocks of each kind", async () => {
+    const user = userEvent.setup();
+    const { root } = await open();
+    await screen.findByText("Modules", { selector: "label" });
+    expect(titles()).toEqual(["HeadingBefore", "QuoteJane", "Retired"]);
+
+    // Each kind opens its own fields; the unknown one can't be edited.
+    await user.click(screen.getByText("Quote"));
+    expect(input("Name").value).toBe("Jane");
+    expect(screen.queryByLabelText(/^Text/)).toBeNull();
+    // The block being edited stays open when one before it goes.
+    await user.click(buttons("Remove")[0]);
+    expect(input("Name").value).toBe("Jane");
+    await user.type(input("Name"), " Doe");
+    await user.click(screen.getByText("Retired"));
+    expect(screen.getByText(/can't be edited here/)).toBeTruthy();
+
+    // A new block, of a kind picked from the menu, opens for editing.
+    await user.click(screen.getByRole("button", { name: "Add section" }));
+    expect(screen.getByText("Words from the team")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Heading" }));
+    await save(user);
+    // In the field, as well as in the list of what to fix.
+    expect(
+      await within(field("Modules")).findByText("Text is required"),
+    ).toBeTruthy();
+    await user.type(screen.getByLabelText(/^Text/), "After");
+    await user.click(buttons("Move up")[2]);
+    expect(titles()).toEqual(["QuoteJane Doe", "HeadingAfter", "Retired"]);
+
+    await save(user);
+    await waitFor(async () =>
+      expect(await readFile(path.join(root, file), "utf8")).toBe(`---
+title: Acme
+modules:
+  - type: teamQuote
+    quote: Great work
+    name: Jane Doe
+    photo: ../../assets/team/jane.png
+  - type: heading
+    text: After
+  - type: retired
+    html: <b>old</b>
+---
+
+Body
+`),
+    );
+  });
+
+  it("adds no more than its maximum", async () => {
+    const user = userEvent.setup();
+    await open();
+    await screen.findByText("Modules", { selector: "label" });
+    await user.click(buttons("Duplicate")[0]);
+    await user.click(buttons("Duplicate")[0]);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Add section" })
+        .disabled,
+    ).toBe(true);
+  });
+});
+
 describe("the field inputs", () => {
   it("edit each type of value", async () => {
     const user = userEvent.setup();

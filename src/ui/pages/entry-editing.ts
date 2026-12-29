@@ -703,25 +703,3 @@ export function checkedSchema(schema: Schema, slug: string): Schema {
 /** A field that `entries` keeps for entries other than the one at `slug`. */
 const forOtherEntries = (field: Field, slug: string) =>
   !!field.entries && !field.entries.includes(slug);
-
-/**
- * `schema` with every field read-only, nested ones included, for a
- * read-only collection.
- */
-export function readOnlySchema(schema: Schema): Schema {
-  return Object.fromEntries(
-    Object.entries(schema).map(([key, field]) => [key, readOnlyField(field)]),
-  );
-}
-
-function readOnlyField(field: Field): Field {
-  switch (field.type) {
-    case "object":
-    case "tree":
-      return { ...field, readOnly: true, fields: readOnlySchema(field.fields) };
-    case "array":
-      return { ...field, readOnly: true, of: readOnlyField(field.of) };
-    default:
-      return { ...field, readOnly: true };
-  }
-}

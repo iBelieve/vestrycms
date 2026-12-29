@@ -3,6 +3,7 @@ import type {
   AssetContainerConfig,
   CollectionConfig,
   EntryFormat,
+  Field,
   Schema,
   SingletonConfig,
   VestryConfig,
@@ -11,6 +12,7 @@ import {
   applyAutoFields,
   compareSortValues,
   filenameDateKey,
+  innerFields,
   referencesCollection,
   rewriteReferences,
   slugWithDate,
@@ -904,14 +906,13 @@ export class ContentService {
     }
     for (const a of Object.values(this.config.assets ?? {}))
       dirs.add(normalizePath(a.directory));
-    const addSchemaDirs = (schema: Schema) => {
-      for (const f of Object.values(schema)) {
-        if (f.type === "image" || f.type === "file")
-          dirs.add(normalizePath(f.directory));
-        if (f.type === "object") addSchemaDirs(f.fields);
-        if (f.type === "array") addSchemaDirs({ item: f.of });
-      }
+    const addFieldDirs = (f: Field) => {
+      if (f.type === "image" || f.type === "file")
+        dirs.add(normalizePath(f.directory));
+      for (const [, inner] of innerFields(f)) addFieldDirs(inner);
     };
+    const addSchemaDirs = (schema: Schema) =>
+      Object.values(schema).forEach(addFieldDirs);
     for (const c of Object.values(this.config.collections ?? {}))
       addSchemaDirs(c.schema);
     for (const s of Object.values(this.config.singletons ?? {}))

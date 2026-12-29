@@ -235,8 +235,8 @@ as the project's formatter would run it) and `virtual:vestry/logo` (`onDark` and
 build asset URL or `null`).
 
 The index is bundled into the server, so it holds only what entry lists
-show: nested and long-form fields (`array`, `object`, `tree`, `markdown`,
-`code`, `json`) are left out unless the collection's title, status, sort,
+show: nested and long-form fields (`array`, `blocks`, `object`, `tree`,
+`markdown`, `code`, `json`) are left out unless the collection's title, status, sort,
 columns, search fields or preview URL name them, or they hold references
 (which a rename looks up). A collection of large data
 files therefore costs little.
@@ -580,6 +580,67 @@ reorders and re-parents: drag a node up or down to move it and sideways to
 change its depth, within `maxDepth`. A dashed slot shows where it will land
 and descendants travel with their parent.
 
+## Mixed blocks (page sections)
+
+`fields.blocks` edits a list whose items are of different kinds, such as the
+sections of a page. Each kind has its own fields:
+
+```ts
+modules: fields.blocks({
+  addLabel: "Add section",
+  types: {
+    heading: { icon: "letter-h", fields: { text: fields.text() } },
+    quote: {
+      label: "Team quote",
+      description: "A quote beside a photo.",
+      icon: "quote",
+      itemLabel: "name",
+      fields: {
+        quote: fields.textarea({ required: true }),
+        name: fields.text(),
+        photo: fields.image({ directory: "src/assets/team" }),
+      },
+    },
+  },
+}),
+```
+
+An item is stored flat, with its kind under `type`:
+
+```yaml
+modules:
+  - type: heading
+    text: Results
+  - type: quote
+    quote: They made it easy.
+    name: Jane
+    photo: ../../assets/team/jane.jpg
+```
+
+`typeKey` changes that key (`typeKey: "_type"`); no block's fields can use
+it. In Astro's content schema the list is a discriminated union:
+
+```ts
+modules: z.array(
+  z.discriminatedUnion("type", [
+    z.object({ type: z.literal("heading"), text: z.string().optional() }),
+    z.object({
+      type: z.literal("quote"),
+      quote: z.string(),
+      name: z.string().optional(),
+      photo: image().optional(),
+    }),
+  ]),
+),
+```
+
+The editor's add button is a menu of the kinds. Blocks open one at a time
+for editing, and are dragged to reorder, duplicated and removed like the
+items of an `array`; `min` and `max` limit how many there are. A block's
+title is its `itemLabel` field, or else its first text. A block of a kind
+the config doesn't list is kept as it is, and can be moved or removed but
+not edited.
+
 ## Entry lists
 
 A collection's list shows the title (with its subtitle or excerpt under it)
@@ -869,8 +930,8 @@ site's handler writes to Wrangler's local D1, not `.vestry/auth.sqlite`.
 
 `text`, `textarea`, `slug`, `number`, `boolean`, `date` (optional time),
 `datetime` (optional `autoUpdate`), `select`, `multiselect`, `color`,
-`image`, `file`, `reference`, `object`, `array`, `markdown`, `code`, `json`,
-`crop`, `focalPoint`, `tree`.
+`image`, `file`, `reference`, `object`, `array`, `blocks`, `markdown`,
+`code`, `json`, `crop`, `focalPoint`, `tree`.
 Fields accept `label`, `description`, `required`, `sidebar`, `hidden`,
 `readOnly` and `width` (`full` | `half` | `third`).
 

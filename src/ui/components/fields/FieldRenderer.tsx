@@ -36,7 +36,7 @@ import {
   restrictToParentElement,
   restrictToVerticalAxis,
 } from "@dnd-kit/modifiers";
-import type { Field, Schema } from "../../../config/types.js";
+import type { BlocksField, Field, Schema } from "../../../config/types.js";
 import { useVestry } from "../../context.js";
 import { basename, slugify } from "../../../core/paths.js";
 import {
@@ -45,16 +45,27 @@ import {
   fieldLabel,
   IMAGE_EXTENSIONS,
   isImagePath,
+  newBlock,
+  readOnlyField,
+  readOnlySchema,
   summarize,
+  summarizeBlock,
+  titleCase,
   type ValidationError,
 } from "../../lib/utils.js";
 import { AssetPicker, type PendingUpload } from "../AssetPicker.js";
-import { Button, Toggle } from "../ui.js";
+import { Icon } from "../Icon.js";
+import { Button, Menu, Toggle } from "../ui.js";
 import { MarkdownField } from "./MarkdownField.js";
 import { CodeInput } from "./CodeInput.js";
 import { CropInput, FocalPointInput } from "./ImageTools.js";
 import { TreeInput } from "./TreeInput.js";
-import { datetimeStorage, localDateTime } from "../../../core/values.js";
+import {
+  blockTypeKey,
+  blockTypeOf,
+  datetimeStorage,
+  localDateTime,
+} from "../../../core/values.js";
 
 export interface FieldContext {
   /** Collects files picked through image/file fields so they're committed with the entry. */
@@ -308,6 +319,7 @@ const INPUTS: { [T in Field["type"]]: (props: InputProps<T>) => ReactNode } = {
   ),
   object: (props) => <ObjectInput {...props} />,
   array: (props) => <ArrayInput {...props} />,
+  blocks: (props) => <BlocksInput {...props} />,
   markdown: ({ field, value, onChange, ctx }) => (
     <MarkdownField
       value={asText(value)}
@@ -812,12 +824,127 @@ function SortableRow({
   );
 }
 
-function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
+/** What a list shows for an item edited as a form that opens under its title. */
+interface ItemForm {
+  title: ReactNode;
+  /** The item's fields, or null for one that can't be edited here. */
+  schema: Schema | null;
+}
+
+type ArrayField = Extract<Field, { type: "array" }>;
+
+function ArrayInput(props: FieldProps<ArrayField>) {
+  const { of, addLabel } = props.field;
+  return (
+    <ListInput
+      {...props}
+      of={of}
+      itemForm={
+        of.type === "object"
+          ? (item, i) => ({
+              title:
+                summarize(item, props.field) ||
+                `${fieldLabel("item", of)} ${i + 1}`,
+              schema: of.fields,
+            })
+          : undefined
+      }
+      addButton={(add, disabled) => (
+        <Button
+          size="sm"
+          className="v-list__add"
+          disabled={disabled}
+          onClick={() => add(defaultValue(of))}
+        >
+          <Plus /> {addLabel ?? "Add item"}
+        </Button>
+      )}
+    />
+  );
+}
+
+/** A list whose items are of several kinds, each with its own form. */
+function BlocksInput(props: InputProps<"blocks">) {
+  const { field } = props;
+  return (
+    <ListInput
+      {...props}
+      itemForm={(item) => ({
+        title: <BlockTitle field={field} item={item} />,
+        schema: blockTypeOf(field, item)?.fields ?? null,
+      })}
+      addButton={(add, disabled) => (
+        <div className="v-list__add">
+          <Menu
+            trigger={({ toggle }) => (
+              <Button size="sm" disabled={disabled} onClick={toggle}>
+                <Plus /> {field.addLabel ?? "Add block"}
+              </Button>
+            )}
+          >
+            {(close) =>
+              Object.entries(field.types).map(([name, type]) => (
+                <button
+                  key={name}
+                  type="button"
+                  className="v-menu__item"
+                  onClick={() => {
+                    add(newBlock(field, name));
+                    close();
+                  }}
+                >
+                  <Icon name={type.icon ?? "box"} />
+                  <span>
+                    {type.label ?? titleCase(name)}
+                    {type.description && <small>{type.description}</small>}
+                  </span>
+                </button>
+              ))
+            }
+          </Menu>
+        </div>
+      )}
+    />
+  );
+}
+
+/** A block's kind, then what it holds in a few words. */
+function BlockTitle({ field, item }: { field: BlocksField; item: unknown }) {
+  const type = blockTypeOf(field, item);
+  const name = isValues(item) ? item[blockTypeKey(field)] : undefined;
+  const kind =
+    type?.label ??
+    (typeof name === "string" && name ? titleCase(name) : "Unknown block");
+  const summary = summarizeBlock(field, item);
+  return (
+    <span className="v-list__block">
+      <Icon name={type ? (type.icon ?? "box") : "file-question-mark"} />
+      {kind}
+      {summary && <span className="v-muted">{summary}</span>}
+    </span>
+  );
+}
+
+/**
+ * A sortable list: of forms, given `itemForm`, or else of single inputs
+ * for the field `of`.
+ */
+function ListInput({
+  itemForm,
+  of,
+  addButton,
+  ...props
+}: FieldProps<ArrayField | BlocksField> & {
+  itemForm?: (item: unknown, index: number) => ItemForm;
+  of?: Field;
+  /** The button after the list, which passes `add` the new item. */
+  addButton: (add: (item: unknown) => void, disabled: boolean) => ReactNode;
+}) {
   const { field, onChange, ctx } = props;
+  const readOnly = Boolean(field.readOnly);
   const items = Array.isArray(props.value) ? (props.value as unknown[]) : [];
-  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const isObject = field.of.type === "object";
 
   // Stable ids for dnd-kit, kept parallel to the items array.
   const idsRef = useRef<string[]>([]);
@@ -845,7 +972,6 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
   const move = (from: number, to: number) => {
     if (to < 0 || to >= items.length || from === to) return;
     update(arrayMove(items, from, to), arrayMove(ids, from, to));
-    setOpenIdx((o) => (o === from ? to : o));
   };
   const remove = (i: number) =>
     update(
@@ -879,7 +1005,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
         icon
         title="Move up"
         onClick={() => move(i, i - 1)}
-        disabled={i === 0}
+        disabled={readOnly || i === 0}
       >
         <ChevronUp />
       </Button>
@@ -889,26 +1015,24 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
         icon
         title="Move down"
         onClick={() => move(i, i + 1)}
-        disabled={i === items.length - 1}
+        disabled={readOnly || i === items.length - 1}
       >
         <ChevronDown />
       </Button>
     </>
   );
 
-  /** Header of an object item; `overlay` renders a static clone for the drag preview. */
-  const objectHeader = (
+  /** Header of an item with a form; `overlay` renders a static clone for the drag preview. */
+  const formHeader = (
     i: number,
+    form: ItemForm,
     open: boolean,
     handle: HandleProps | null,
   ) => {
-    const item = items[i];
-    const title =
-      summarize(item, field) || `${fieldLabel("item", field.of)} ${i + 1}`;
     return (
       <div
         className="v-list__header"
-        onClick={handle ? () => setOpenIdx(open ? null : i) : undefined}
+        onClick={handle ? () => setOpenId(open ? null : ids[i]) : undefined}
       >
         <span
           className="v-list__handle"
@@ -920,7 +1044,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
           <GripVertical />
         </span>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        <span className="v-list__title">{title}</span>
+        <span className="v-list__title">{form.title}</span>
         {handle && (
           <div className="v-list__actions" onClick={(e) => e.stopPropagation()}>
             {moveButtons(i)}
@@ -930,6 +1054,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
               icon
               title="Duplicate"
               onClick={() => duplicate(i)}
+              disabled={readOnly}
             >
               <Copy />
             </Button>
@@ -939,6 +1064,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
               icon
               title="Remove"
               onClick={() => remove(i)}
+              disabled={readOnly}
             >
               <Trash />
             </Button>
@@ -948,7 +1074,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
     );
   };
 
-  const scalarRow = (i: number, handle: HandleProps | null) => (
+  const scalarRow = (i: number, of: Field, handle: HandleProps | null) => (
     <>
       <span
         className="v-list__handle"
@@ -963,7 +1089,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
         <FieldInput
           fieldKey={`${props.fieldKey}.${i}`}
           path={`${props.path}.${i}`}
-          field={field.of}
+          field={readOnly ? readOnlyField(of) : of}
           value={items[i]}
           onChange={(v) => setItem(i, v)}
           errors={props.errors}
@@ -980,6 +1106,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
           icon
           title="Remove"
           onClick={() => remove(i)}
+          disabled={readOnly}
         >
           <Trash />
         </Button>
@@ -989,7 +1116,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
 
   const rowClass = (i: number) =>
     cx(
-      isObject ? "v-list__item" : "v-list__row",
+      itemForm ? "v-list__item" : "v-list__row",
       isDisabled(items[i]) && "is-disabled",
     );
   const activeIdx = activeId ? ids.indexOf(activeId) : -1;
@@ -1002,7 +1129,7 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
         modifiers={[restrictToVerticalAxis, restrictToParentElement]}
         onDragStart={(e: DragStartEvent) => {
           setActiveId(String(e.active.id));
-          if (isObject) setOpenIdx(null);
+          if (itemForm) setOpenId(null);
         }}
         onDragEnd={(e: DragEndEvent) => {
           setActiveId(null);
@@ -1015,33 +1142,48 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           <div className="v-list">
             {items.map((item, i) => {
-              const open = openIdx === i;
+              const open = openId === ids[i];
+              const form = itemForm?.(item, i);
               return (
                 <SortableRow
                   key={ids[i]}
                   id={ids[i]}
                   className={rowClass(i)}
-                  disabled={field.readOnly}
+                  disabled={readOnly}
                 >
                   {(handle) =>
-                    isObject ? (
+                    form ? (
                       <>
-                        {objectHeader(i, open, handle)}
+                        {formHeader(i, form, open, handle)}
                         {open && (
-                          <div className="v-list__body">
-                            <FieldSet
-                              schema={(field.of as { fields: Schema }).fields}
-                              values={(item ?? {}) as Record<string, unknown>}
-                              onChange={(update) => updateItem(i, update)}
-                              errors={props.errors}
-                              ctx={ctx}
-                              pathPrefix={`${props.path}.${i}`}
-                            />
-                          </div>
+                          <fieldset
+                            className="v-list__body"
+                            disabled={readOnly}
+                          >
+                            {form.schema ? (
+                              <FieldSet
+                                schema={
+                                  readOnly
+                                    ? readOnlySchema(form.schema)
+                                    : form.schema
+                                }
+                                values={isValues(item) ? item : {}}
+                                onChange={(update) => updateItem(i, update)}
+                                errors={props.errors}
+                                ctx={ctx}
+                                pathPrefix={`${props.path}.${i}`}
+                              />
+                            ) : (
+                              <div className="v-field__hint">
+                                This type of block can't be edited here. It is
+                                kept as it is.
+                              </div>
+                            )}
+                          </fieldset>
                         )}
                       </>
                     ) : (
-                      scalarRow(i, handle)
+                      of && scalarRow(i, of, handle)
                     )
                   }
                 </SortableRow>
@@ -1059,26 +1201,28 @@ function ArrayInput(props: FieldProps<Extract<Field, { type: "array" }>>) {
           >
             {activeIdx !== -1 && (
               <div className={cx(rowClass(activeIdx), "v-list__ghost")}>
-                {isObject
-                  ? objectHeader(activeIdx, false, null)
-                  : scalarRow(activeIdx, null)}
+                {itemForm
+                  ? formHeader(
+                      activeIdx,
+                      itemForm(items[activeIdx], activeIdx),
+                      false,
+                      null,
+                    )
+                  : of && scalarRow(activeIdx, of, null)}
               </div>
             )}
           </DragOverlay>,
           document.body,
         )}
       </DndContext>
-      <Button
-        size="sm"
-        className="v-list__add"
-        disabled={field.max !== undefined && items.length >= field.max}
-        onClick={() => {
-          update([...items, defaultValue(field.of)], [...ids, newRowId()]);
-          setOpenIdx(items.length);
-        }}
-      >
-        <Plus /> {field.addLabel ?? "Add item"}
-      </Button>
+      {addButton(
+        (item) => {
+          const id = newRowId();
+          update([...items, item], [...ids, id]);
+          setOpenId(id);
+        },
+        readOnly || (field.max !== undefined && items.length >= field.max),
+      )}
     </div>
   );
 }

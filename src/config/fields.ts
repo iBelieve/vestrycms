@@ -1,5 +1,6 @@
 import type {
   ArrayField,
+  BlocksField,
   BooleanField,
   CodeField,
   ColorField,
@@ -91,6 +92,11 @@ export const fields = {
     if (!("type" in ofOrOpts)) return { type: "array", ...ofOrOpts };
     return { type: "array", of: ofOrOpts, ...extra };
   },
+  /** A list of mixed blocks: `blocks({ types: { quote: { fields: {…} } } })`. */
+  blocks: (opts: Opts<BlocksField>): BlocksField => ({
+    type: "blocks",
+    ...opts,
+  }),
   markdown: (opts: Opts<MarkdownField> = {}): MarkdownField => ({
     type: "markdown",
     ...opts,
