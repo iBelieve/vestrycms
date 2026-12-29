@@ -459,6 +459,10 @@ describe("sorting without a sort", () => {
       "2025-26-season": "S",
       "2010-11-season": "T",
       "errors/1001": "Zoo",
+      "reports/2023": "2023 report",
+      "reports/2024": "2024 report",
+      "2024-easter": "Easter",
+      "20245-parts": "Zip",
       "2027/01/2027-01-02-apples": "Apples",
       "2027/01/2027-01-28_zebra": "Zebra",
     };
@@ -493,11 +497,15 @@ describe("sorting without a sort", () => {
         "2025/advent",
         "2025/12-days",
         "2025-26-season",
+        "2024-easter",
+        "reports/2024",
+        "reports/2023",
         "2010-11-season",
         "zebra",
         "about",
         "team",
         "1234-56-part",
+        "20245-parts",
         "errors/1001",
       ]);
     } finally {

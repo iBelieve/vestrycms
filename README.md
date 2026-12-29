@@ -600,9 +600,9 @@ Entries, and siblings in the tree, follow the collection's `sort`. Entries
 without a value for the sort field come last, and entries with the same
 value (or none) go by title. Sorting pages by an `order` field that only
 some of them set lists those first, in order, then the rest alphabetically.
-Without a `sort`, entries with a date in their slug (`2026-11-13-title`,
-`2026/11/title` or `2026/title`) come first, last slug first, so that the
-newest is on top; the rest are in title order.
+Without a `sort`, entries whose slug, or a folder in it, begins with a year
+(`2026-11-13-title`, `2026/11/title` or `reports/2026`) come first, last slug
+first, so that the newest is on top; the rest are in title order.
 A collection kept as a list in one file lists its entries in the file's
 order.
 
