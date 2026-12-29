@@ -30,6 +30,12 @@ while Vestry is below 1.0, a minor version may change behaviour.
 - A `readOnly` list can no longer be added to, reordered or edited.
 - Images in the nodes of a `tree` field show in the editor when no other
   field or asset container uses their directory.
+- **`astro dev` with `/admin/*` in `run_worker_first`.** The Cloudflare
+  adapter sent the control panel's API requests to the Worker, which
+  answered that Vestry isn't configured. The dev server now answers them
+  first.
+- **The first `astro dev` with the Cloudflare adapter** no longer crashes
+  when Vite's dependency cache is empty.
 
 ### Changed
 
