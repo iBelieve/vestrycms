@@ -118,7 +118,7 @@ describe("buildDashboard", () => {
       ...config,
       collections: {
         posts: {
-          ...config.collections!.posts,
+          ...config.collections.posts,
           sort: { field: "date", direction: "asc" },
         },
       },
@@ -143,8 +143,8 @@ describe("buildDashboard", () => {
         ...config,
         collections: {
           ...config.collections,
-          pages: { ...config.collections!.pages, dashboard: false },
-          posts: { ...config.collections!.posts, dashboard: false },
+          pages: { ...config.collections.pages, dashboard: false },
+          posts: { ...config.collections.posts, dashboard: false },
         },
       },
       listEntries: async (key: string) => {
@@ -185,7 +185,7 @@ describe("buildDashboard", () => {
 
 describe("recent lists", () => {
   it("follow a date sort by default, or the recent option", () => {
-    const { posts, faqs, pages } = config.collections!;
+    const { posts, faqs, pages } = config.collections;
     expect(recentCount(posts)).toBe(5);
     expect(recentCount(faqs)).toBe(2);
     expect(recentCount(pages)).toBe(0);
@@ -195,7 +195,7 @@ describe("recent lists", () => {
   });
 
   it("show the sort date, else the first date column", () => {
-    const { posts, faqs, pages } = config.collections!;
+    const { posts, faqs, pages } = config.collections;
     expect(recentDateField(posts)).toBe("date");
     expect(recentDateField(faqs)).toBe("asked");
     expect(recentDateField(pages)).toBeNull();

@@ -87,7 +87,9 @@ main consumer; keep it free of site-specific code.
 
 ## Conventions
 
-- Only `dist/` is published. Exports: `.`, `./config`, `./core`, `./mdx`
+- Only `dist/` is published. Exports: `.`, `./config`, `./astro`
+  (content collections for a site's `src/content.config.ts`; the only entry
+  a site's Vestry config must not import), `./core`, `./mdx`
   (the MDX ⇄ editor document converter, for migration scripts), `./forms`
   (`saveSubmission`, for a site's form handlers; it must not import Better
   Auth or anything else heavy), `./pages/admin.astro`, `./pages/api`. The integration injects its routes
@@ -99,6 +101,12 @@ main consumer; keep it free of site-specific code.
   integration feeds that list to Vite's `optimizeDeps.include` as
   `vestrycms > dep`, because Astro excludes installed integrations from the
   optimizer and dev would otherwise serve CommonJS deps raw.
+- A new field type, or an option that changes a field's value, needs its Zod
+  schema in `src/astro/schema.ts`, its type in `src/astro/types.ts` and a
+  case in `test/astro-schema.test.ts` and `test/astro-types.test.ts`. An
+  option the type depends on is a type parameter of the field's interface,
+  with a default that allows anything, and the builder's return type is
+  wrapped in `NoInfer` so that the schema around it doesn't widen it.
 - An inline mark lives in three places that must agree: `MARK_TAGS` in
   `src/mdx/parse.ts` (element → mark), `MARK_TAGS`/`MARK_ORDER` in
   `src/mdx/serialize.ts` (mark → element, and the canonical nesting) and

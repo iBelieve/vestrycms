@@ -9,6 +9,12 @@ import {
 } from "lucide-react";
 import { type CSSProperties, Fragment, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
+import {
+  collectionSchemas,
+  entryCollection,
+  entryTemplate,
+  templateKey,
+} from "../../config/templates.js";
 import type {
   CollectionConfig,
   Field,
@@ -35,6 +41,7 @@ import type { EntrySummary } from "../../core/service.js";
 import { useVestry } from "../context.js";
 import { type TreeRow, treeRows } from "../lib/entry-tree.js";
 import { useStoredState } from "../lib/stored-state.js";
+import { templateLabel } from "./entry-template.js";
 import {
   cx,
   entryHref,
@@ -68,7 +75,7 @@ export function CollectionListPage() {
         ? sortEntries(
             filterEntries(q.data.entries, col, status, search),
             sort,
-            col.titleField ?? "title",
+            col,
           )
         : [],
     [q.data, status, search, sort, col],
@@ -214,7 +221,7 @@ function filterEntries(
 function sortEntries(
   entries: EntrySummary[],
   sort: Sort | null,
-  titleField: string,
+  col: CollectionConfig,
 ): EntrySummary[] {
   if (!sort) return entries;
   const dir = sort.dir === "asc" ? 1 : -1;
@@ -223,8 +230,8 @@ function sortEntries(
   return [...entries].sort(
     (a, b) =>
       compareSortValues(
-        sortValue(a, sort.field, titleField),
-        sortValue(b, sort.field, titleField),
+        sortValue(a, sort.field, col),
+        sortValue(b, sort.field, col),
         dir,
       ) || a.title.localeCompare(b.title),
   );
@@ -698,7 +705,7 @@ function columnLabel(col: CollectionConfig, c: ListColumn): string {
   const f =
     c.field === "status" || c.field === "slug"
       ? undefined
-      : col.schema[c.field];
+      : collectionSchemas(col).find((s) => s[c.field])?.[c.field];
   return f ? fieldLabel(c.field, f) : titleCase(c.field);
 }
 
@@ -728,7 +735,10 @@ function ColumnCell({
 }) {
   // A yes/no or a number means little without its column's name, which
   // phones show beside it once the header is gone (styles.css).
-  const type = col.schema[column.field]?.type;
+  const field = entryCollection(col, entry.slug, entry.data).schema[
+    column.field
+  ];
+  const type = field?.type;
   const labelled = type === "boolean" || type === "number";
   return (
     <td
@@ -742,8 +752,12 @@ function ColumnCell({
           <span className="v-mono">{entry.slug}</span>
         ) : (
           <CellValue
-            field={col.schema[column.field]}
-            value={entry.data[column.field]}
+            field={field}
+            value={
+              isTemplateColumn(col, column.field)
+                ? entryTemplateLabel(col, entry)
+                : entry.data[column.field]
+            }
           />
         )}
       </div>
@@ -751,13 +765,24 @@ function ColumnCell({
   );
 }
 
+/** Whether a column shows entries' templates: it names the key they are saved under. */
+const isTemplateColumn = (col: CollectionConfig, field: string) =>
+  Boolean(col.templates) && field === templateKey(col);
+
+/** The label of the template an entry uses, one fixed to its slug included. */
+function entryTemplateLabel(col: CollectionConfig, entry: EntrySummary) {
+  const name = entryTemplate(col, entry.slug, entry.data);
+  return name === undefined ? undefined : templateLabel(col, name);
+}
+
 /** What an entry is sorted by in a column. */
 function sortValue(
   entry: EntrySummary,
   field: string,
-  titleField: string,
+  col: CollectionConfig,
 ): unknown {
-  if (field === titleField) return entry.title;
+  if (field === (col.titleField ?? "title")) return entry.title;
+  if (isTemplateColumn(col, field)) return entryTemplateLabel(col, entry);
   if (field === "slug") return entry.slug;
   // The column shows the entry's status, which `data` holds under the
   // status field's own key, if at all.

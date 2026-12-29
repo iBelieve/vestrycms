@@ -32,13 +32,21 @@ export type FieldType =
   | "focalPoint"
   | "tree";
 
-export interface FieldBase<T extends FieldType = FieldType> {
+/**
+ * The type parameters of the field interfaces hold what `fields.*` was given
+ * (`R` is `required`), so that `vestrycms/astro` can type an entry's data.
+ * Each has a default that allows anything, so `TextField` is any text field.
+ */
+export interface FieldBase<
+  T extends FieldType = FieldType,
+  R extends boolean = boolean,
+> {
   type: T;
   /** Human label. Defaults to a title-cased version of the key. */
   label?: string;
   /** Help text rendered under the input. */
   description?: string;
-  required?: boolean;
+  required?: R;
   /** Show in the sidebar rail of the entry editor instead of the main column. */
   sidebar?: boolean;
   /** Hide from the editor entirely (value is preserved on save). */
@@ -55,7 +63,10 @@ export interface FieldBase<T extends FieldType = FieldType> {
   width?: "full" | "half" | "third";
 }
 
-export interface TextField extends FieldBase<"text"> {
+export interface TextField<R extends boolean = boolean> extends FieldBase<
+  "text",
+  R
+> {
   placeholder?: string;
   maxLength?: number;
   /** Validate against a regular expression (source string). */
@@ -63,38 +74,53 @@ export interface TextField extends FieldBase<"text"> {
   default?: string;
 }
 
-export interface TextareaField extends FieldBase<"textarea"> {
+export interface TextareaField<R extends boolean = boolean> extends FieldBase<
+  "textarea",
+  R
+> {
   placeholder?: string;
   rows?: number;
   maxLength?: number;
   default?: string;
 }
 
-export interface SlugField extends FieldBase<"slug"> {
+export interface SlugField<R extends boolean = boolean> extends FieldBase<
+  "slug",
+  R
+> {
   /** Field key the slug is generated from while the entry is new. */
   from?: string;
   default?: string;
 }
 
-export interface NumberField extends FieldBase<"number"> {
+export interface NumberField<R extends boolean = boolean> extends FieldBase<
+  "number",
+  R
+> {
   min?: number;
   max?: number;
   step?: number;
   default?: number;
 }
 
-export interface BooleanField extends FieldBase<"boolean"> {
+export interface BooleanField<R extends boolean = boolean> extends FieldBase<
+  "boolean",
+  R
+> {
   default?: boolean;
 }
 
-export interface DateField extends FieldBase<"date"> {
+export interface DateField<
+  R extends boolean = boolean,
+  T extends "optional" = "optional",
+> extends FieldBase<"date", R> {
   /** "now" defaults new entries to today, in the editor's time zone. */
   default?: "now";
   /**
    * Allow an optional wall-clock time. The value stays `YYYY-MM-DD` when no
    * time is set and becomes `YYYY-MM-DDTHH:mm` when one is.
    */
-  time?: "optional";
+  time?: T;
   /** Hint shown next to the time input when it is empty, e.g. "defaults to 9:00 AM". */
   timeHint?: string;
   /**
@@ -108,7 +134,11 @@ export interface DateField extends FieldBase<"date"> {
   storeIn?: "frontmatter" | "filename";
 }
 
-export interface DatetimeField extends FieldBase<"datetime"> {
+export interface DatetimeField<
+  R extends boolean = boolean,
+  St extends "local" | "iso" = "local" | "iso",
+  A extends boolean = boolean,
+> extends FieldBase<"datetime", R> {
   /**
    * How the value is stored:
    * - "local": wall-clock ISO without zone, e.g. `2026-06-14T09:00`
@@ -117,36 +147,45 @@ export interface DatetimeField extends FieldBase<"datetime"> {
    * Defaults to "local", or "iso" for an `autoUpdate` field. A wall-clock
    * time is the editor's own, from the browser's time zone.
    */
-  storage?: "local" | "iso";
+  storage?: St;
   /** "now" defaults new entries to the current time. */
   default?: "now";
   /**
    * Automatically set the field to the current time whenever the entry is
    * saved (e.g. `updatedDate`). The field is shown read-only.
    */
-  autoUpdate?: boolean;
+  autoUpdate?: A;
 }
 
-export interface SelectOption {
+export interface SelectOption<V extends string = string> {
   label: string;
-  value: string;
+  value: V;
   /** Optional swatch colour for the option (used by the liturgical colour picker). */
   color?: string;
 }
 
-export interface SelectField extends FieldBase<"select"> {
-  options: SelectOption[];
+export interface SelectField<
+  R extends boolean = boolean,
+  V extends string = string,
+> extends FieldBase<"select", R> {
+  options: SelectOption<V>[];
   default?: string;
   /** Allow clearing the value. */
   clearable?: boolean;
 }
 
-export interface MultiselectField extends FieldBase<"multiselect"> {
-  options: SelectOption[];
+export interface MultiselectField<
+  R extends boolean = boolean,
+  V extends string = string,
+> extends FieldBase<"multiselect", R> {
+  options: SelectOption<V>[];
   default?: string[];
 }
 
-export interface ColorField extends FieldBase<"color"> {
+export interface ColorField<R extends boolean = boolean> extends FieldBase<
+  "color",
+  R
+> {
   default?: string;
 }
 
@@ -162,40 +201,58 @@ export interface ColorField extends FieldBase<"color"> {
  */
 export type AssetStorage = "relative" | "filename" | "public" | "repo";
 
-export interface AssetFieldOptions {
+export interface AssetFieldOptions<
+  D extends string = string,
+  St extends AssetStorage = AssetStorage,
+> {
   /** Repository directory that holds the files, e.g. `src/assets/covers`. */
-  directory: string;
+  directory: D;
   /** How the chosen file is referenced from the content. Defaults to "relative" under src/, "public" under public/. */
-  storeAs?: AssetStorage;
+  storeAs?: St;
   /** Accepted extensions (without the dot). */
   accept?: string[];
   /** Allow uploading new files from the editor. Defaults to true. */
   upload?: boolean;
 }
 
-export interface ImageField extends FieldBase<"image">, AssetFieldOptions {
+export interface ImageField<
+  R extends boolean = boolean,
+  D extends string = string,
+  St extends AssetStorage = AssetStorage,
+>
+  extends FieldBase<"image", R>, AssetFieldOptions<D, St> {
   default?: string;
 }
 
-export interface FileField extends FieldBase<"file">, AssetFieldOptions {
+export interface FileField<R extends boolean = boolean>
+  extends FieldBase<"file", R>, AssetFieldOptions {
   default?: string;
 }
 
-export interface ReferenceField extends FieldBase<"reference"> {
+export interface ReferenceField<
+  R extends boolean = boolean,
+  C extends string = string,
+> extends FieldBase<"reference", R> {
   /** Collection key to pick from. */
-  collection: string;
+  collection: C;
   default?: string;
 }
 
-export interface ObjectField extends FieldBase<"object"> {
-  fields: Record<string, Field>;
+export interface ObjectField<
+  R extends boolean = boolean,
+  S extends Schema = Schema,
+> extends FieldBase<"object", R> {
+  fields: S;
   /** Render inline instead of as a collapsible group. */
   inline?: boolean;
 }
 
-export interface ArrayField extends FieldBase<"array"> {
+export interface ArrayField<
+  R extends boolean = boolean,
+  F extends Field = Field,
+> extends FieldBase<"array", R> {
   /** Shape of each item. */
-  of: Field;
+  of: F;
   /** Field key (for object items) to use as each item's title in the list. */
   itemLabel?: string;
   min?: number;
@@ -205,14 +262,14 @@ export interface ArrayField extends FieldBase<"array"> {
 }
 
 /** One of the kinds of block a `blocks` field holds. */
-export interface BlockType {
+export interface BlockType<S extends Schema = Schema> {
   /** Name in the add menu and on the block. Defaults to a title-cased version of the key. */
   label?: string;
   /** Help text in the add menu. */
   description?: string;
   /** The icon in the add menu and on the block, as for a collection's `icon`. */
   icon?: string;
-  fields: Schema;
+  fields: S;
   /** Field key to use as the block's title in the list. */
   itemLabel?: string;
 }
@@ -222,18 +279,25 @@ export interface BlockType {
  * item is an object that names its kind under `typeKey`, beside that
  * kind's own fields: `{ type: "quote", text: "…" }`.
  */
-export interface BlocksField extends FieldBase<"blocks"> {
+export interface BlocksField<
+  R extends boolean = boolean,
+  B extends Record<string, Schema> = Record<string, Schema>,
+  K extends string = string,
+> extends FieldBase<"blocks", R> {
   /** The kinds of block, by the name written under `typeKey`. */
-  types: Record<string, BlockType>;
+  types: { [Name in keyof B]: BlockType<B[Name]> };
   /** Key that names each item's kind. Defaults to "type". */
-  typeKey?: string;
+  typeKey?: K;
   min?: number;
   max?: number;
   /** Label used on the "Add" button. Defaults to "Add block". */
   addLabel?: string;
 }
 
-export interface MarkdownField extends FieldBase<"markdown"> {
+export interface MarkdownField<R extends boolean = boolean> extends FieldBase<
+  "markdown",
+  R
+> {
   /** Component names (from `config.components`) that may be inserted. */
   components?: string[];
   /** Height hint for the editor in rows. */
@@ -241,13 +305,19 @@ export interface MarkdownField extends FieldBase<"markdown"> {
   default?: string;
 }
 
-export interface CodeField extends FieldBase<"code"> {
+export interface CodeField<R extends boolean = boolean> extends FieldBase<
+  "code",
+  R
+> {
   language?: "markdown" | "yaml" | "json" | "javascript" | "text";
   rows?: number;
   default?: string;
 }
 
-export interface JsonField extends FieldBase<"json"> {
+export interface JsonField<R extends boolean = boolean> extends FieldBase<
+  "json",
+  R
+> {
   default?: unknown;
 }
 
@@ -255,7 +325,10 @@ export interface JsonField extends FieldBase<"json"> {
  * A crop rectangle for a sibling image field, stored in the image's natural
  * pixel coordinates as `{ x, y, width, height }`.
  */
-export interface CropField extends FieldBase<"crop"> {
+export interface CropField<R extends boolean = boolean> extends FieldBase<
+  "crop",
+  R
+> {
   /** Key of the image field (at the same level) this crop applies to. */
   image: string;
   /** Lock the rectangle to an aspect ratio, e.g. `16 / 9` or `8 / 9`. */
@@ -268,7 +341,10 @@ export interface CropField extends FieldBase<"crop"> {
  * A focal point for a sibling image field, stored as percentages
  * `{ x, y }` (0–100) suitable for CSS `object-position`.
  */
-export interface FocalPointField extends FieldBase<"focalPoint"> {
+export interface FocalPointField<R extends boolean = boolean> extends FieldBase<
+  "focalPoint",
+  R
+> {
   /** Key of the image field (at the same level) this focal point applies to. */
   image: string;
   /** Aspect ratios previewed next to the picker, e.g. `["16:9", "1:1"]`. */
@@ -281,11 +357,15 @@ export interface FocalPointField extends FieldBase<"focalPoint"> {
  * The editor supports collapsing, inline editing, adding children, and
  * drag-and-drop to reorder or re-parent (drag sideways to change depth).
  */
-export interface TreeField extends FieldBase<"tree"> {
+export interface TreeField<
+  R extends boolean = boolean,
+  S extends Schema = Schema,
+  K extends string = string,
+> extends FieldBase<"tree", R> {
   /** Fields of each node (excluding the children array). */
-  fields: Schema;
+  fields: S;
   /** Key that holds nested nodes. Defaults to "children". */
-  childrenKey?: string;
+  childrenKey?: K;
   /** Maximum nesting depth; 1 means a flat list. Defaults to unlimited. */
   maxDepth?: number;
   /** Field shown as each node's label. Defaults to "title". */
@@ -370,7 +450,39 @@ export interface FieldSection {
 
 export type EditorSection = FieldSection | "body";
 
-export interface CollectionConfig {
+/**
+ * A named kind of entry within a collection, with fields of its own (see
+ * `CollectionConfig.templates`).
+ */
+export interface EntryTemplate {
+  /** Shown to editors. Defaults to a title-cased version of the name. */
+  label?: string;
+  /** Help text shown under the template picker. */
+  description?: string;
+  /**
+   * Fields these entries have besides the collection's. A key can't be one
+   * of the shared `schema`'s; two templates may use the same key.
+   */
+  schema?: Schema;
+  /** Sections for these entries, in place of the collection's. */
+  sections?: EditorSection[];
+  /** Body settings for these entries, in place of the collection's. */
+  body?: BodyConfig | false;
+  /**
+   * Fixes the template to these entries, by slug (`["about"]`). They always
+   * use it, no other entry can, and nothing about it is saved in the file.
+   * Like `reservedSlugs`, the slugs can't be renamed, deleted or taken by
+   * another entry.
+   */
+  slugs?: string[];
+}
+
+export interface CollectionConfig<
+  S extends Schema = Schema,
+  T extends Record<string, EntryTemplate> = Record<string, EntryTemplate>,
+  K extends string = string,
+  D extends string = string,
+> {
   label: string;
   /** Singular label, e.g. "Sermon". */
   singular?: string;
@@ -385,7 +497,22 @@ export interface CollectionConfig {
   path: string;
   /** Defaults to the file extension of `path`. */
   format?: EntryFormat;
-  schema: Schema;
+  /** The entries' fields; with `templates`, the ones every entry has. */
+  schema: S;
+  /**
+   * Kinds of entries with different fields, by name: `schema` holds what
+   * every entry has, and each template adds its own. A template with `slugs`
+   * is fixed to those entries. Editors choose from the others, and the
+   * choice is saved in the file under `templateField`.
+   */
+  templates?: T;
+  /** The frontmatter key an entry's template is saved under. Defaults to "template". */
+  templateField?: K;
+  /**
+   * The template new entries start with, and entries whose file names none
+   * use. Without it, an entry can have no template, only the shared fields.
+   */
+  defaultTemplate?: D;
   /**
    * Body configuration for `md`/`mdx` collections. Set to `false` to hide the
    * body editor (e.g. for data-only collections).
@@ -498,11 +625,11 @@ export interface PinnedEntry {
   icon?: string;
 }
 
-export interface SingletonConfig {
+export interface SingletonConfig<S extends Schema = Schema> {
   label: string;
   path: string;
   format?: EntryFormat;
-  schema: Schema;
+  schema: S;
   body?: BodyConfig | false;
   /** Group fields into titled cards in the editor. */
   sections?: EditorSection[];
@@ -686,7 +813,10 @@ export interface SignInConfig {
   showName?: boolean;
 }
 
-export interface VestryConfig {
+export interface VestryConfig<
+  C extends Record<string, CollectionConfig> = Record<string, CollectionConfig>,
+  S extends Record<string, SingletonConfig> = Record<string, SingletonConfig>,
+> {
   /** Display name for the control panel. */
   name?: string;
   /**
@@ -701,8 +831,8 @@ export interface VestryConfig {
   /** Public site URL, used for preview links. */
   siteUrl?: string;
   repo: RepoConfig;
-  collections?: Record<string, CollectionConfig>;
-  singletons?: Record<string, SingletonConfig>;
+  collections?: C;
+  singletons?: S;
   components?: Record<string, ComponentConfig>;
   /**
    * Inline styles offered in the rich text editor's Styles menu, keyed by a

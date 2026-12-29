@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { collection, defineConfig, fields } from "../src/config/index.js";
+import type { BlocksField } from "../src/config/types.js";
 import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
 import {
@@ -109,7 +110,7 @@ describe("a blocks field", () => {
   });
 
   it("stays out of listings unless it holds references", () => {
-    const col = (field: typeof modules) =>
+    const col = (field: BlocksField) =>
       collection({ label: "P", path: "p/*.md", schema: { modules: field } });
     const data = { modules: [] };
     expect(summaryData(col(modules), data)).toEqual(data);

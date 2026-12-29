@@ -130,6 +130,9 @@ function EditorInner(props: RichTextEditorProps) {
         props.compact && "v-rte--compact",
         props.flush && "v-rte--flush",
       )}
+      // What was just typed is reported before a control outside the editor
+      // (Save, the Template box) acts on it.
+      onBlur={mdx.flush}
     >
       {editor && !props.readOnly && (
         <Toolbar

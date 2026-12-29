@@ -7,6 +7,14 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 ### Added
 
+- **Page templates.** A collection's `templates` give its entries different
+  fields: each adds its own `schema` to the shared one, and can replace
+  `sections` and `body`. A template with `slugs` is fixed to those entries;
+  editors choose from the others, and the choice is saved in the file
+  (`template`, or the key `templateField` names). `defaultTemplate` is for
+  new entries and files that name none. Switching keeps the values both
+  templates have a field for, and the editor lists what saving removes.
+  `vestrycms/config` exports `entryTemplate` and `applyTemplate`.
 - **Oxfmt.** A project that formats with
   [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) (an Oxfmt config at its
   root, or `oxfmt` in its `package.json`) has its files formatted as `oxfmt`
@@ -20,6 +28,12 @@ while Vestry is below 1.0, a minor version may change behaviour.
   kinds, such as the sections of a page, each with its own fields. The
   editor picks the kind from a menu, and an item is stored flat with its
   kind under `type` (or `typeKey`).
+- **Astro content collections from the Vestry config.** `contentCollection`
+  and `contentSingleton`, from the new `vestrycms/astro`, give Astro's
+  `defineCollection` its loader and a typed Zod schema, so a site no longer
+  declares its fields a second time in `src/content.config.ts`. Page
+  templates and mixed blocks become unions, a list that a file leaves out is
+  `[]`, and `extend` adds or replaces fields.
 
 ### Fixed
 
@@ -30,6 +44,8 @@ while Vestry is below 1.0, a minor version may change behaviour.
 - A `readOnly` list can no longer be added to, reordered or edited.
 - Images in the nodes of a `tree` field show in the editor when no other
   field or asset container uses their directory.
+- Text that looks like a date or a padded number (`2026-06-14`, `0123`) is
+  quoted in YAML entry files, as in frontmatter, so Astro reads it as text.
 - **`astro dev` with `/admin/*` in `run_worker_first`.** The Cloudflare
   adapter sent the control panel's API requests to the Worker, which
   answered that Vestry isn't configured. The dev server now answers them
@@ -39,6 +55,11 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 ### Changed
 
+- **The config keeps its types.** `fields.*`, `collection`, `singleton` and
+  `defineConfig` return types that remember the fields and options they were
+  given. A site's own code that assigns one field or collection to a variable
+  typed from another may need a wider type, such as `TextField` or
+  `CollectionConfig`.
 - **Prettier is detected from the project's config or `package.json`**
   (a Prettier config, or `prettier` in `dependencies` or
   `devDependencies`), not from whether it can be resolved, so a Prettier
