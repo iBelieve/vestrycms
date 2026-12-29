@@ -44,6 +44,8 @@ while Vestry is below 1.0, a minor version may change behaviour.
 - A `readOnly` list can no longer be added to, reordered or edited.
 - Images in the nodes of a `tree` field show in the editor when no other
   field or asset container uses their directory.
+- Text that looks like a date or a padded number (`2026-06-14`, `0123`) is
+  quoted in YAML entry files, as in frontmatter, so Astro reads it as text.
 
 ### Changed
 
