@@ -253,29 +253,15 @@ export function dateFromSlug(slug: string): string | null {
   return SLUG_DATE.exec(splitSlug(slug)[1])?.[1] ?? null;
 }
 
-const MONTH = "(0[1-9]|1[0-2])(?!\\d)";
-const DAY = "(0[1-9]|[12]\\d|3[01])(?!\\d)";
-const DATED_PART = `(?:^|/)(\\d{4})-${MONTH}(?:-${DAY})?[^/]*`;
-/** Where a slug may hold a date, the first that matches counting. */
-const DATED_SLUGS = [
-  // A name that starts with it: `2026-11-13-title`, `2026-11-title`.
-  new RegExp(`${DATED_PART}$`),
-  // Folders for the year, month and day: `2026/title`, `2026/11/title`.
-  new RegExp(`(?:^|/)((?:19|20)\\d{2})/(?:${MONTH}/(?:${DAY}/)?)?`),
-  // A folder that starts with it: `2026-11/title`.
-  new RegExp(`${DATED_PART}/`),
-];
+const DATED = /(?:^|\/)((?:19|20)\d{2}(?:-\d{2}(?!\d)|\/).*)$/;
 
 /**
- * The date a slug holds, to the day, month or year, or null. The slug of a
- * folder ends in `/`, so that `2026/` is a year but a page named `2026` isn't.
+ * The part of a slug from a year on, if it has one in a folder of its own or
+ * before more numbers: `2026-11-13-title`, `2026/title`, `2025-26-season`.
+ * A folder's slug ends in `/`. Later dates come later in text order.
  */
-export function slugDate(slug: string): string | null {
-  for (const pattern of DATED_SLUGS) {
-    const match = pattern.exec(slug);
-    if (match) return match.slice(1).filter(Boolean).join("-");
-  }
-  return null;
+export function datedPart(slug: string): string | null {
+  return DATED.exec(slug)?.[1] ?? null;
 }
 
 /** The slug without its file name's date prefix, if it has one. */

@@ -13,7 +13,7 @@ import {
   normalizePath,
   relativePath,
   resolveRelative,
-  slugDate,
+  datedPart,
 } from "./paths.js";
 
 export { dateFromSlug, slugWithDate, slugWithoutDate } from "./paths.js";
@@ -472,14 +472,15 @@ export function compareSortValues(a: unknown, b: unknown, dir: number): number {
 
 /**
  * The order of entries whose collection sets no `sort`: those with a date
- * in their slug newest first, then the rest by title.
+ * in their slug newest first (by the slug, from the date on), then the rest
+ * by title.
  */
 export function compareUnsorted(
   a: { slug: string; title: string },
   b: { slug: string; title: string },
 ): number {
   return (
-    compareSortValues(slugDate(a.slug), slugDate(b.slug), -1) ||
+    compareSortValues(datedPart(a.slug), datedPart(b.slug), -1) ||
     a.title.localeCompare(b.title) ||
     (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)
   );
