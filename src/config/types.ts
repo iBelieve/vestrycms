@@ -379,6 +379,11 @@ export interface CollectionConfig {
     template?: string;
   };
   status?: StatusConfig;
+  /**
+   * The order of the entry list. Without it, entries with a date in their
+   * slug (`2026-11-13-title`, `2026/11/title`) come newest first, and the
+   * rest are in title order.
+   */
   sort?: SortConfig;
   /**
    * Columns of the entry list, in order. The title always shows, as the
