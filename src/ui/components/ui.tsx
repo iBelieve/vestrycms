@@ -486,6 +486,7 @@ export function Menu({
     bottom?: number;
     left?: number;
     right?: number;
+    maxHeight?: number;
   } | null>(null);
 
   // The panel is portaled to <body> so table wrappers and scroll panes
@@ -502,18 +503,24 @@ export function Menu({
   }, [align]);
 
   // A menu that would run off the bottom of the window opens upwards, if
-  // there is more room there.
+  // there is more room there, and is no taller than the room it has.
   useLayoutEffect(() => {
     const anchor = ref.current?.getBoundingClientRect();
     const panel = panelRef.current?.getBoundingClientRect();
-    if (!anchor || !panel || pos?.top === undefined) return;
+    if (!anchor || !panel || !pos || pos.maxHeight) return;
     const below = window.innerHeight - anchor.bottom;
-    if (panel.bottom > window.innerHeight && anchor.top > below)
-      setPos({
-        ...pos,
+    if (panel.bottom <= window.innerHeight) return;
+    const up = anchor.top > below;
+    setPos({
+      ...pos,
+      ...(up && {
         top: undefined,
         bottom: window.innerHeight - anchor.top + 6,
-      });
+      }),
+      // Less the gaps to the button and the edge of the window, and the
+      // panel's own padding and border; never more than the stylesheet's.
+      maxHeight: Math.max(80, Math.min(360, (up ? anchor.top : below) - 26)),
+    });
   }, [pos]);
 
   useEffect(() => {
@@ -525,7 +532,10 @@ export function Menu({
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      // Not the dialog the menu is in as well.
+      e.stopPropagation();
     };
     // A scroll or resize while open closes the menu rather than leaving it
     // floating away from its trigger. Scrolling a long panel itself doesn't

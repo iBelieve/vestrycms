@@ -62,6 +62,7 @@ import {
   formatDate,
   validate,
   type ValidationError,
+  readOnlySchema,
 } from "../lib/utils.js";
 import {
   addressSlug,
@@ -72,7 +73,6 @@ import {
   entryFile,
   checkedSchema,
   entrySchema,
-  readOnlySchema,
   fieldPlacement,
   publishToggle,
   type Kind,

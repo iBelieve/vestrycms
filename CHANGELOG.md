@@ -25,7 +25,9 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 - Removing or duplicating an item of a list no longer opens a different
   item than the one being edited.
-- A menu that would run off the bottom of the window opens upwards.
+- A menu that would run off the bottom of the window opens upwards, and is
+  no taller than the room it has.
+- A `readOnly` list can no longer be added to, reordered or edited.
 - Images in the nodes of a `tree` field show in the editor when no other
   field or asset container uses their directory.
 
