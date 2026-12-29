@@ -10,7 +10,7 @@ import {
 } from "../core/paths.js";
 import { ICON_NAMES, isIconName } from "./icons.js";
 import { isLogoUrl } from "./logo.js";
-import { applyTemplate, templateKey } from "./templates.js";
+import { applyTemplate, pageSlug, templateKey } from "./templates.js";
 import type {
   CollectionConfig,
   BodyConfig,
@@ -480,10 +480,10 @@ function checkTemplateSlugs(
       `${where} has slugs: [], so no entry could use it; name an entry or remove slugs`,
     );
   for (const slug of template.slugs) {
-    const other = taken.get(slug.toLowerCase());
+    const other = taken.get(pageSlug(slug));
     if (other !== undefined && other !== name)
       fail(`${where} is fixed to "${slug}", and so is template "${other}"`);
-    taken.set(slug.toLowerCase(), name);
+    taken.set(pageSlug(slug), name);
   }
 }
 

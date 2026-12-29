@@ -2,7 +2,8 @@
 /** Choosing, switching and showing entries' templates in the control panel. */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import type { Editor } from "@tiptap/core";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { openPanel } from "./harness.js";
@@ -136,5 +137,15 @@ describe("page templates", () => {
     fireEvent.change(picker(), { target: { value: "standard" } });
     await screen.findByText("Long text.");
     expect(screen.queryByText("Unsaved changes")).toBeNull();
+
+    // What was typed just before the switch comes back too.
+    const { editor } = document.querySelector<HTMLElement & { editor: Editor }>(
+      ".ProseMirror",
+    )!;
+    act(() => void editor.commands.insertContentAt(1, "Very "));
+    fireEvent.blur(editor.view.dom);
+    fireEvent.change(picker(), { target: { value: "landing" } });
+    fireEvent.change(picker(), { target: { value: "standard" } });
+    await screen.findByText("Very Long text.");
   });
 });

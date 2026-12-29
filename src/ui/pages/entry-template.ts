@@ -14,10 +14,16 @@ import type {
   CollectionConfig,
   Field,
   Schema,
+  SelectOption,
   TreeField,
 } from "../../config/types.js";
 import { toEditorValues } from "../../core/values.js";
-import { defaultValues, fieldLabel, titleCase } from "../lib/utils.js";
+import {
+  deepEqual,
+  defaultValues,
+  fieldLabel,
+  titleCase,
+} from "../lib/utils.js";
 
 type Data = Record<string, unknown>;
 
@@ -50,7 +56,7 @@ export const templateLabel = (col: CollectionConfig, name: string): string =>
  * it fit too.
  */
 function fits(a: Field, b: Field, value: unknown): boolean {
-  if (value === undefined || value === null || value === "") return true;
+  if (isBlank(value)) return true;
   if (a.type === "select" || a.type === "multiselect")
     return (
       a.type === b.type &&
@@ -91,17 +97,71 @@ const carries = (from: Schema, to: Schema, key: string, data: Data) =>
   from[key].type === to[key]?.type &&
   fits(from[key], to[key], data[key]);
 
+/** Whether `value`, read from a file, has the shape a field's input needs. */
+function shaped(field: Field, value: unknown): boolean {
+  if (isBlank(value)) return true;
+  switch (field.type) {
+    case "object":
+      return isRecord(value) && fieldsShaped(field.fields, value);
+    case "array":
+      return Array.isArray(value) && value.every((v) => shaped(field.of, v));
+    case "tree":
+      return Array.isArray(value) && value.every((v) => nodeShaped(field, v));
+    case "multiselect":
+      return Array.isArray(value) && value.every((v) => isOption(field, v));
+    case "select":
+      return isOption(field, value);
+    default:
+      return SHAPES[field.type]?.(value) ?? typeof value === "string";
+  }
+}
+
+const isRecord = (value: unknown): value is Data =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// YAML reads an unquoted `2026` as a number.
+const isText = (value: unknown) =>
+  typeof value === "string" || typeof value === "number";
+
+/** The shapes of simple fields that hold more, or other, than a string. */
+const SHAPES: Partial<Record<Field["type"], (value: unknown) => boolean>> = {
+  json: () => true,
+  crop: isRecord,
+  focalPoint: isRecord,
+  number: (value) => typeof value === "number",
+  boolean: (value) => typeof value === "boolean",
+  text: isText,
+  textarea: isText,
+  slug: isText,
+  reference: isText,
+};
+
+const isOption = (field: { options: SelectOption[] }, value: unknown) =>
+  field.options.some((o) => o.value === value);
+
+const fieldsShaped = (schema: Schema, value: unknown) =>
+  Object.entries(schema).every(([key, field]) =>
+    shaped(field, (value as Data)[key]),
+  );
+
+const nodeShaped = (field: TreeField, node: unknown): boolean =>
+  typeof node === "object" &&
+  node !== null &&
+  fieldsShaped(field.fields, node) &&
+  all((node as Data)[childrenKey(field)], (child) => nodeShaped(field, child));
+
 /**
- * The entry moved to template `to` (undefined for none):
+ * The entry moved to template `to` (undefined for none). Each of the new
+ * template's fields takes the first of:
  *
- * - A value that fits the new template's field of the same key stays.
- * - Its other fields are as they were when the entry last had this template,
- *   or else take a value that fits from another template it has had, one the
- *   file holds that the saved template has no field for, or their default.
- * - What the file holds that neither template describes stays as it is.
+ * - its latest value that fits, from the template being left or one before;
+ * - what the file holds under its key, if the saved template has no field
+ *   for it and it has the right shape;
+ * - its default.
  *
- * Going back to the template of the `saved` entry with nothing edited gives
- * its data as it was, key order included, so that nothing counts as changed.
+ * What the file holds that neither template describes stays as it is. Going
+ * back to the template of the `saved` entry with nothing edited gives its
+ * data as it was, key order included, so that nothing counts as changed.
  */
 export function switchTemplate({
   col,
@@ -110,6 +170,7 @@ export function switchTemplate({
   to,
   saved,
   filePath,
+  isNew = false,
 }: {
   col: CollectionConfig;
   state: EntryState;
@@ -118,11 +179,12 @@ export function switchTemplate({
   saved: EntryState;
   /** The entry's file, which paths in it are relative to. */
   filePath: string;
+  /** A new entry's untouched defaults give way to the new template's. */
+  isNew?: boolean;
 }): { state: EntryState; shelf: Shelf } {
   const leaving = entryTemplate(col, null, state.data) ?? "";
   const { [leaving]: _, ...others } = shelf;
   const left: Shelf = { ...others, [leaving]: state };
-  const from = applyTemplate(col, leaving);
   const target = entryTemplate(col, null, { [templateKey(col)]: to }) ?? "";
   const next = applyTemplate(col, target);
   const stray = strayValues(col, saved.data);
@@ -130,19 +192,10 @@ export function switchTemplate({
   const data: Data = {};
   setTemplate(col, data, to, saved.data);
   for (const [key, field] of Object.entries(next.schema)) {
-    const value = staysPut(
-      from.schema,
-      next.schema,
-      key,
-      state.data,
-      left[target],
-    )
-      ? state.data[key]
-      : left[target]
-        ? left[target].data[key]
-        : (shelved(col, left, key, field) ??
-          toEditorValues({ [key]: field }, stray, filePath)[key] ??
-          defaults[key]);
+    const held = latestValue(heldValues(col, left, key, isNew), field);
+    const value = held
+      ? held.value
+      : (adopted(key, field, stray, filePath) ?? defaults[key]);
     if (value !== undefined) data[key] = value;
   }
   for (const key of Object.keys(stray))
@@ -150,27 +203,58 @@ export function switchTemplate({
   return {
     state: {
       data: inOrder(data, saved.data),
-      body: switchedBody(col, state, left, target, saved),
+      body: switchedBody(col, left, target, saved),
     },
     shelf: left,
   };
 }
 
-/**
- * Whether a switch leaves a value where it is: it fits the new template, and
- * isn't an empty field over a value set aside on leaving that template.
- */
-function staysPut(
-  from: Schema,
-  next: Schema,
-  key: string,
-  data: Data,
-  before: EntryState | undefined,
-): boolean {
-  const setAside =
-    before && !hasContent(data[key]) && !carries(next, from, key, before.data);
-  return !setAside && carries(from, next, key, data);
+/** A value an entry had under a template, and that template's field for it. */
+interface Held {
+  field: Field;
+  value: unknown;
 }
+
+/** The values of `key` under each template the entry has had, latest first. */
+function heldValues(
+  col: CollectionConfig,
+  left: Shelf,
+  key: string,
+  isNew: boolean,
+): Held[] {
+  return Object.entries(left)
+    .reverse()
+    .flatMap(([name, { data }]) => {
+      const { schema } = applyTemplate(col, name);
+      const field = schema[key];
+      if (!field) return [];
+      const untouched =
+        isNew && deepEqual(data[key], defaultValues({ [key]: field })[key]);
+      return untouched ? [] : [{ field, value: data[key] }];
+    });
+}
+
+/**
+ * The latest value that fits `field`, if any. An empty one counts, unless it
+ * is empty because an earlier value, which does fit, had no place there.
+ */
+function latestValue(held: Held[], field: Field): Held | undefined {
+  const fitting = held.filter(
+    (h) => h.field.type === field.type && fits(h.field, field, h.value),
+  );
+  const [latest] = fitting;
+  if (!latest || !isBlank(latest.value)) return latest;
+  const filled = fitting.find((h) => !isBlank(h.value));
+  return filled && !fits(filled.field, latest.field, filled.value)
+    ? filled
+    : latest;
+}
+
+/** What the file holds under `key`, as the editor reads it, if it suits `field`. */
+const adopted = (key: string, field: Field, stray: Data, filePath: string) =>
+  shaped(field, stray[key])
+    ? toEditorValues({ [key]: field }, stray, filePath)[key]
+    : undefined;
 
 /** What the file holds that its template has no field for. */
 function strayValues(col: CollectionConfig, saved: Data): Data {
@@ -182,22 +266,6 @@ function strayValues(col: CollectionConfig, saved: Data): Data {
   );
 }
 
-/** The latest value of `key` that fits `field` from a template the entry left. */
-function shelved(
-  col: CollectionConfig,
-  left: Shelf,
-  key: string,
-  field: Field,
-): unknown {
-  return Object.entries(left)
-    .reverse()
-    .filter(([name, { data }]) => {
-      const had = applyTemplate(col, name).schema[key];
-      return had && hasContent(data[key]) && fits(had, field, data[key]);
-    })
-    .map(([, { data }]) => data[key])[0];
-}
-
 const hasBody = (col: CollectionConfig, name: string) =>
   applyTemplate(col, name).body !== false;
 
@@ -207,22 +275,18 @@ const hasBody = (col: CollectionConfig, name: string) =>
  */
 function switchedBody(
   col: CollectionConfig,
-  state: EntryState,
   left: Shelf,
   target: string,
   saved: EntryState,
 ): string {
-  if (!hasBody(col, target))
-    return hasBody(col, entryTemplate(col, null, saved.data) ?? "")
-      ? ""
-      : saved.body;
-  if (hasBody(col, entryTemplate(col, null, state.data) ?? ""))
-    return state.body;
-  if (left[target]) return left[target].body;
+  const hidden = hasBody(col, entryTemplate(col, null, saved.data) ?? "")
+    ? ""
+    : saved.body;
+  if (!hasBody(col, target)) return hidden;
   const last = Object.keys(left)
     .reverse()
     .find((name) => hasBody(col, name));
-  return last === undefined ? state.body : left[last].body;
+  return last === undefined ? hidden : left[last].body;
 }
 
 /**
@@ -251,6 +315,12 @@ const inOrder = (data: Data, saved: Data): Data => ({
   ...data,
 });
 
+const isBlank = (value: unknown) =>
+  value === undefined ||
+  value === null ||
+  value === "" ||
+  (Array.isArray(value) && value.length === 0);
+
 /** Whether a value holds anything an editor put there. */
 function hasContent(value: unknown): boolean {
   if (value && typeof value === "object" && !(value instanceof Date))
@@ -260,10 +330,15 @@ function hasContent(value: unknown): boolean {
   );
 }
 
+/** Whether losing a value matters: a toggle that is off does if it starts on. */
+const isWorthKeeping = (field: Field, value: unknown) =>
+  hasContent(value) ||
+  (value === false && field.type === "boolean" && field.default === true);
+
 /**
  * The labels of what saving removes from the file because the entry's
- * template changed: the saved template's fields that the one now chosen
- * has no field for, or whose value doesn't fit it, and the body.
+ * template changed: values the template now chosen has no field for, or
+ * whose field can't hold them, and the body.
  */
 export function removedByTemplate(
   col: CollectionConfig,
@@ -277,11 +352,14 @@ export function removedByTemplate(
   const after = applyTemplate(col, to);
   const removed = Object.entries(before.schema)
     .filter(
-      ([key]) =>
-        hasContent(saved.data[key]) &&
+      ([key, field]) =>
+        isWorthKeeping(field, saved.data[key]) &&
         !carries(before.schema, after.schema, key, saved.data),
     )
     .map(([key, field]) => fieldLabel(key, field));
+  for (const [key, value] of Object.entries(strayValues(col, saved.data)))
+    if (after.schema[key] && !shaped(after.schema[key], value))
+      removed.push(fieldLabel(key, after.schema[key]));
   if (after.body === false && before.body !== false && saved.body.trim())
     removed.push((before.body || undefined)?.label ?? "Content");
   return removed;

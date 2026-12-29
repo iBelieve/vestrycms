@@ -921,6 +921,7 @@ function useDocument(
         to,
         saved: initial,
         filePath: entry?.path ?? "",
+        isNew: !entry,
       });
       shelf.current = switched.shelf;
       return { ...f, state: switched.state };
