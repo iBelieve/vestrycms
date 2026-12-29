@@ -136,6 +136,41 @@ describe("buildDashboard", () => {
     });
   });
 
+  it("lists a collection with no sort or date last slug first", async () => {
+    const issues = (path: string, columns?: string[]) => ({
+      ...service({
+        issues: [entry("issue-2"), entry("issue-1"), entry("issue-3")],
+      }),
+      config: defineConfig({
+        repo: { owner: "o", name: "r" },
+        collections: {
+          issues: collection({
+            label: "Issues",
+            path,
+            recent: 2,
+            columns,
+            schema: { title: fields.text(), date: fields.date() },
+          }),
+        },
+      }),
+    });
+    const recent = async (path: string, columns?: string[]) => {
+      const { collections } = await buildDashboard(
+        issues(path, columns) as unknown as ContentService,
+      );
+      const { issues: found } = collections;
+      return "recent" in found ? found.recent.map((e) => e.slug) : found;
+    };
+    expect(await recent("issues/*.md")).toEqual(["issue-3", "issue-2"]);
+    // Entries with the same date, or none, too.
+    expect(await recent("issues/*.md", ["date"])).toEqual([
+      "issue-3",
+      "issue-2",
+    ]);
+    // A list kept in one file is in the file's order.
+    expect(await recent("issues.yaml")).toEqual(["issue-2", "issue-1"]);
+  });
+
   it("leaves out a collection with dashboard: false without listing it", async () => {
     const listed: string[] = [];
     const hidden = {

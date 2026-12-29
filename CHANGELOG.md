@@ -39,6 +39,10 @@ while Vestry is below 1.0, a minor version may change behaviour.
 
 ### Changed
 
+- **A collection without a `sort` lists its entries A to Z by title.** They
+  used to be in reverse order of their slugs. Entries whose slug, or a
+  folder in it, begins with a year (`2026-11-13-title`, `2026/11/title` or
+  `reports/2026`) still come first, newest on top.
 - **Prettier is detected from the project's config or `package.json`**
   (a Prettier config, or `prettier` in `dependencies` or
   `devDependencies`), not from whether it can be resolved, so a Prettier

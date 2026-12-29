@@ -11,6 +11,7 @@ import type {
 import {
   applyAutoFields,
   compareSortValues,
+  compareUnsorted,
   filenameDateKey,
   innerFields,
   referencesCollection,
@@ -1052,7 +1053,9 @@ function statusOf(
  * sort field come last, and entries with the same value (or none) are in
  * title order, then slug order. The tree keeps this order among siblings,
  * so pages ordered by an `order` field that only some of them set list the
- * ordered ones first, then the rest alphabetically.
+ * ordered ones first, then the rest alphabetically. Without a `sort`,
+ * entries with a date in their slug come newest first, then the rest in
+ * title order.
  */
 function sortEntries(
   col: CollectionConfig,
@@ -1062,8 +1065,7 @@ function sortEntries(
   const field = col.sort?.field;
   const bySlug = (a: EntrySummary, b: EntrySummary) =>
     a.slug < b.slug ? -dir : a.slug > b.slug ? dir : 0;
-  // Without a sort field, entries go by slug (newest first for dated ones).
-  if (!field) return [...entries].sort(bySlug);
+  if (!field) return [...entries].sort(compareUnsorted);
   return [...entries].sort(
     (a, b) =>
       compareSortValues(a.data[field], b.data[field], dir) ||

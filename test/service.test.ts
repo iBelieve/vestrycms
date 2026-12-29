@@ -442,6 +442,78 @@ describe("fixed and reserved slugs", () => {
   });
 });
 
+describe("sorting without a sort", () => {
+  it("lists dated slugs newest first, then the rest by title", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "vestry-default-sort-"));
+    const files = {
+      zebra: "Aardvark",
+      about: "Our story",
+      team: "Our story",
+      "blog/2026-03-01-old": "A",
+      "2026/11/b": "B",
+      "2026/11/a": "C",
+      "2026-11-13-new": "D",
+      "1234-56-part": "Zinc",
+      "2025/advent": "A",
+      "2025/12-days": "Twelve days",
+      "2025-26-season": "S",
+      "2010-11-season": "T",
+      "errors/1001": "Zoo",
+      "reports/2023": "2023 report",
+      "reports/2024": "2024 report",
+      "2024-easter": "Easter",
+      "20245-parts": "Zip",
+      "2027/01/2027-01-02-apples": "Apples",
+      "2027/01/2027-01-28_zebra": "Zebra",
+    };
+    try {
+      for (const [slug, title] of Object.entries(files)) {
+        const file = path.join(dir, `pages/${slug}.md`);
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, `---\ntitle: ${title}\n---\n`);
+      }
+      const pages = new ContentService(
+        defineConfig({
+          repo: { owner: "o", name: "r" },
+          collections: {
+            pages: collection({
+              label: "Pages",
+              path: "pages/**.md",
+              schema: { title: fields.text() },
+            }),
+          },
+        }),
+        new LocalSource(dir),
+        { builtAt: "", files: {} },
+      );
+      const entries = await pages.listEntries("pages");
+      expect(entries.map((e) => e.slug)).toEqual([
+        "2027/01/2027-01-28_zebra",
+        "2027/01/2027-01-02-apples",
+        "2026/11/b",
+        "2026/11/a",
+        "2026-11-13-new",
+        "blog/2026-03-01-old",
+        "2025/advent",
+        "2025/12-days",
+        "2025-26-season",
+        "2024-easter",
+        "reports/2024",
+        "reports/2023",
+        "2010-11-season",
+        "zebra",
+        "about",
+        "team",
+        "1234-56-part",
+        "20245-parts",
+        "errors/1001",
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("sorting", () => {
   const sortConfig = defineConfig({
     repo: { owner: "o", name: "r" },
