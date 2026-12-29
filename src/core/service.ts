@@ -10,6 +10,7 @@ import type {
 import {
   applyAutoFields,
   compareSortValues,
+  compareUnsorted,
   filenameDateKey,
   referencesCollection,
   rewriteReferences,
@@ -1063,31 +1064,13 @@ function sortEntries(
   const field = col.sort?.field;
   const bySlug = (a: EntrySummary, b: EntrySummary) =>
     a.slug < b.slug ? -dir : a.slug > b.slug ? dir : 0;
-  if (!field)
-    return [...entries].sort(
-      (a, b) =>
-        compareSortValues(slugDate(a.slug), slugDate(b.slug), -1) ||
-        a.title.localeCompare(b.title) ||
-        (a.slug < b.slug ? -1 : 1),
-    );
+  if (!field) return [...entries].sort(compareUnsorted);
   return [...entries].sort(
     (a, b) =>
       compareSortValues(a.data[field], b.data[field], dir) ||
       a.title.localeCompare(b.title) ||
       bySlug(a, b),
   );
-}
-
-const DATED_SLUG =
-  /(?:^|\/)(\d{4})[-/](0[1-9]|1[0-2])(?:[-/](0[1-9]|[12]\d|3[01]))?(?=[-/]|$)/;
-
-/**
- * The date a slug holds in its folders or at the start of a name, by day or
- * by month (`2026-11-13-title`, `2026/11/title`), or null.
- */
-function slugDate(slug: string): string | null {
-  const match = DATED_SLUG.exec(slug);
-  return match && match.slice(1).filter(Boolean).join("-");
 }
 
 function uploadChanges(uploads: Upload[] | undefined): FileChange[] {

@@ -13,6 +13,7 @@ import {
   normalizePath,
   relativePath,
   resolveRelative,
+  slugDate,
 } from "./paths.js";
 
 export { dateFromSlug, slugWithDate, slugWithoutDate } from "./paths.js";
@@ -467,6 +468,21 @@ export function compareSortValues(a: unknown, b: unknown, dir: number): number {
   // depend on where the entries started.
   if (typeof av !== typeof bv) return typeof av === "number" ? -dir : dir;
   return av < bv ? -dir : av > bv ? dir : 0;
+}
+
+/**
+ * The order of entries whose collection sets no `sort`: those with a date
+ * in their slug newest first, then the rest by title.
+ */
+export function compareUnsorted(
+  a: { slug: string; title: string },
+  b: { slug: string; title: string },
+): number {
+  return (
+    compareSortValues(slugDate(a.slug), slugDate(b.slug), -1) ||
+    a.title.localeCompare(b.title) ||
+    (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)
+  );
 }
 
 /** What a list shows as "—": no value, "", or a list of only those. */

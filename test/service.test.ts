@@ -454,6 +454,9 @@ describe("sorting without a sort", () => {
       "2026/11/a": "C",
       "2026-11-13-new": "D",
       "1234-56-part": "Zinc",
+      "2025/advent": "A",
+      "2027/01/2027-01-02-apples": "Apples",
+      "2027/01/2027-01-28_zebra": "Zebra",
     };
     try {
       for (const [slug, title] of Object.entries(files)) {
@@ -477,10 +480,13 @@ describe("sorting without a sort", () => {
       );
       const entries = await pages.listEntries("pages");
       expect(entries.map((e) => e.slug)).toEqual([
+        "2027/01/2027-01-28_zebra",
+        "2027/01/2027-01-02-apples",
         "2026-11-13-new",
         "2026/11/b",
         "2026/11/a",
         "blog/2026-03-01-old",
+        "2025/advent",
         "zebra",
         "about",
         "team",

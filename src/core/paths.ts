@@ -253,6 +253,24 @@ export function dateFromSlug(slug: string): string | null {
   return SLUG_DATE.exec(splitSlug(slug)[1])?.[1] ?? null;
 }
 
+const MONTH = "(0[1-9]|1[0-2])(?!\\d)";
+const DAY = "(0[1-9]|[12]\\d|3[01])(?!\\d)";
+/** A file name that starts with a full date. */
+const DATED_NAME = new RegExp(`(?:^|/)(\\d{4})-${MONTH}-${DAY}[^/]*$`);
+/** Dated folders or names: `2026/11/13`, `2026-11`, or a year alone. */
+const DATED_PATH = new RegExp(
+  `(?:^|/)(\\d{4})(?:[-/]${MONTH}(?:[-/]${DAY})?|(?=/|$))`,
+);
+
+/**
+ * The date a slug holds, to the day, month or year: the one its file name
+ * starts with, else the one in its folders (`2026/11/title`), or null.
+ */
+export function slugDate(slug: string): string | null {
+  const match = DATED_NAME.exec(slug) ?? DATED_PATH.exec(slug);
+  return match && match.slice(1).filter(Boolean).join("-");
+}
+
 /** The slug without its file name's date prefix, if it has one. */
 export function slugWithoutDate(slug: string): string {
   const [dir, name] = splitSlug(slug);

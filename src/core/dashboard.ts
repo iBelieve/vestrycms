@@ -7,6 +7,7 @@
  */
 import type { CollectionConfig } from "../config/types.js";
 import type { ContentService, EntrySummary } from "./service.js";
+import { parsePathPattern } from "./paths.js";
 import { compareSortValues } from "./values.js";
 
 /** How many entries a "Recent …" list shows unless `recent` says otherwise. */
@@ -57,7 +58,7 @@ export function recentCount(col: CollectionConfig): number {
 /**
  * A collection's `limit` most recent entries, from its sorted listing:
  * newest first by its date field, or in its sort order when it has no date
- * to go by. A collection sorted by something else (an FAQ number), or by
+ * to go by, or last slug first when it has no sort either. A collection sorted by something else (an FAQ number), or by
  * its date oldest first, lists by that date newest first.
  */
 function recentEntries(
@@ -68,6 +69,12 @@ function recentEntries(
   if (limit <= 0) return [];
   const dateField = recentDateField(col);
   const newestFirst = sortDateField(col) && col.sort?.direction !== "asc";
+  // With no order to go by, a later slug (`issue-120`) is the newer one,
+  // except in a list kept in one file, which has its own order.
+  if (!dateField && !col.sort && !parsePathPattern(col.path).single)
+    return [...entries]
+      .sort((a, b) => (a.slug < b.slug ? 1 : -1))
+      .slice(0, limit);
   if (!dateField || newestFirst) return entries.slice(0, limit);
   return [...entries]
     .sort((a, b) => compareSortValues(a.data[dateField], b.data[dateField], -1))

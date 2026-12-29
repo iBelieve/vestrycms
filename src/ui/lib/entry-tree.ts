@@ -1,5 +1,6 @@
 import { basename, dirname } from "../../core/paths.js";
 import type { EntrySummary } from "../../core/service.js";
+import { compareUnsorted } from "../../core/values.js";
 
 /** One row of a collection's tree: an entry, or a folder with no entry of its own. */
 export interface TreeRow {
@@ -56,6 +57,16 @@ function buildTree(entries: EntrySummary[]): Node[] {
   return roots;
 }
 
+/** Orders siblings, folders included, as a collection without a `sort` does. */
+function sortUnsorted(nodes: Node[]): Node[] {
+  const key = ({ path, entry }: Node) => ({
+    slug: path,
+    title: entry?.title ?? basename(path),
+  });
+  for (const node of nodes) sortUnsorted(node.children);
+  return nodes.sort((a, b) => compareUnsorted(key(a), key(b)));
+}
+
 /**
  * A child's title without the part it repeats from its parent's:
  * "CW21 - 1-Year Lectionary: Advent" under "CW21 - 1-Year Lectionary" is
@@ -70,11 +81,13 @@ export function relativeTitle(title: string, parentTitle?: string): string {
 
 /**
  * The rows to show: every root, and the children of each expanded row, in
- * tree order.
+ * tree order. With `unsorted`, for entries in no order of the collection's
+ * or the editor's, a folder with no entry goes by its own name.
  */
 export function treeRows(
   entries: EntrySummary[],
   expanded: ReadonlySet<string>,
+  unsorted = false,
 ): TreeRow[] {
   const rows: TreeRow[] = [];
   const walk = (nodes: Node[], depth: number, parentTitle?: string) => {
@@ -100,6 +113,7 @@ export function treeRows(
         walk(node.children, depth + 1, title ?? parentTitle);
     }
   };
-  walk(buildTree(entries), 0);
+  const tree = buildTree(entries);
+  walk(unsorted ? sortUnsorted(tree) : tree, 0);
   return rows;
 }
