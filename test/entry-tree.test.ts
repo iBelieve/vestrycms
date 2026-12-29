@@ -43,14 +43,20 @@ describe("treeRows", () => {
         entry("apple/x", "Zoo"),
         entry("2025/a", "A"),
         entry("2026/b", "B"),
+        // Without a title, an entry is titled by its slug.
+        entry("apple/advent", "apple/advent"),
+        entry("apple/baptism", "Baptism"),
       ],
-      new Set(),
+      new Set(["apple"]),
       true,
     );
     expect(rows.map((r) => r.path)).toEqual([
       "2026",
       "2025",
       "apple",
+      "apple/advent",
+      "apple/baptism",
+      "apple/x",
       "mango",
       "banana",
       "zebra",

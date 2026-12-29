@@ -59,9 +59,10 @@ function buildTree(entries: EntrySummary[]): Node[] {
 
 /** Orders siblings, folders included, as a collection without a `sort` does. */
 function sortUnsorted(nodes: Node[]): Node[] {
-  const key = ({ path, entry }: Node) => ({
-    slug: path,
-    title: entry?.title ?? basename(path),
+  const key = ({ path, entry, children }: Node) => ({
+    slug: children.length ? `${path}/` : path,
+    // As its row shows it: an untitled entry is titled by its slug.
+    title: entry && entry.title !== entry.slug ? entry.title : basename(path),
   });
   for (const node of nodes) sortUnsorted(node.children);
   return nodes.sort((a, b) => compareUnsorted(key(a), key(b)));

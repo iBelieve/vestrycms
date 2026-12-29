@@ -69,14 +69,14 @@ function recentEntries(
   if (limit <= 0) return [];
   const dateField = recentDateField(col);
   const newestFirst = sortDateField(col) && col.sort?.direction !== "asc";
-  // With no order to go by, a later slug (`issue-120`) is the newer one,
+  // With no sort to go by, a later slug (`issue-120`) is the newer one,
   // except in a list kept in one file, which has its own order.
-  if (!dateField && !col.sort && !parsePathPattern(col.path).single)
-    return [...entries]
-      .sort((a, b) => (a.slug < b.slug ? 1 : -1))
-      .slice(0, limit);
-  if (!dateField || newestFirst) return entries.slice(0, limit);
-  return [...entries]
+  const ordered =
+    col.sort || parsePathPattern(col.path).single
+      ? entries
+      : [...entries].sort((a, b) => (a.slug < b.slug ? 1 : -1));
+  if (!dateField || newestFirst) return ordered.slice(0, limit);
+  return [...ordered]
     .sort((a, b) => compareSortValues(a.data[dateField], b.data[dateField], -1))
     .slice(0, limit);
 }

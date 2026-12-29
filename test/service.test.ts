@@ -455,6 +455,8 @@ describe("sorting without a sort", () => {
       "2026-11-13-new": "D",
       "1234-56-part": "Zinc",
       "2025/advent": "A",
+      "2025/12-days": "Twelve days",
+      "errors/1001": "Zoo",
       "2027/01/2027-01-02-apples": "Apples",
       "2027/01/2027-01-28_zebra": "Zebra",
     };
@@ -487,10 +489,12 @@ describe("sorting without a sort", () => {
         "2026/11/a",
         "blog/2026-03-01-old",
         "2025/advent",
+        "2025/12-days",
         "zebra",
         "about",
         "team",
         "1234-56-part",
+        "errors/1001",
       ]);
     } finally {
       await rm(dir, { recursive: true, force: true });
