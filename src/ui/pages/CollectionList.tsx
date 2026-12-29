@@ -357,6 +357,7 @@ function EntryTable({
           {tree ? (
             <TreeRows
               entries={withPinnedParents(entries, rest)}
+              unsorted={!sort && !props.col.sort}
               {...props}
               columns={columns}
             />
@@ -445,8 +446,13 @@ function columnCount(columns: Columns): number {
 /** The entries by their folders, each folder remembered open or closed. */
 function TreeRows({
   entries,
+  unsorted,
   ...props
-}: RowProps & { entries: EntrySummary[] }) {
+}: RowProps & {
+  entries: EntrySummary[];
+  /** Neither the collection nor the editor sorts them. */
+  unsorted: boolean;
+}) {
   const [open, setOpen] = useStoredState(
     `vestry:tree-open:${props.colKey}`,
     NONE_OPEN,
@@ -460,7 +466,7 @@ function TreeRows({
     );
   return (
     <>
-      {treeRows(entries, expanded).map((row) => (
+      {treeRows(entries, expanded, unsorted).map((row) => (
         <EntryRow
           key={row.path}
           {...props}

@@ -1,5 +1,5 @@
 import { ArrowLeft, KeyRound, Mail } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { authErrorMessage } from "../auth-client.js";
 import { Alert, Spinner } from "../components/ui.js";
 import { VestryMark } from "../components/VestryMark.js";
@@ -267,10 +267,6 @@ function CodeStep({
   error: string | null;
   notice: string | null;
 }) {
-  const codeRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    codeRef.current?.focus();
-  }, []);
   return (
     <form onSubmit={onSubmit} className="v-login__form">
       <p>
@@ -280,10 +276,10 @@ function CodeStep({
       <label className="v-login__field">
         <span className="v-field__label">Code</span>
         <input
-          ref={codeRef}
           className="v-input v-login__code"
           inputMode="numeric"
           autoComplete="one-time-code"
+          autoFocus
           pattern="[0-9 ]*"
           maxLength={7}
           required

@@ -452,6 +452,12 @@ export interface CollectionConfig {
     template?: string;
   };
   status?: StatusConfig;
+  /**
+   * The order of the entry list. Without it, entries whose slug, or a
+   * folder in it, begins with a year (`2026-11-13-title`, `2026/11/title`,
+   * `reports/2026`) come first, newest on top, and the rest are in title
+   * order.
+   */
   sort?: SortConfig;
   /**
    * Columns of the entry list, in order. The title always shows, as the
