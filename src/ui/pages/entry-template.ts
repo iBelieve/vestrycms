@@ -11,13 +11,19 @@ import {
   templateKey,
 } from "../../config/templates.js";
 import type {
+  BlocksField,
   CollectionConfig,
   Field,
   Schema,
   SelectOption,
   TreeField,
 } from "../../config/types.js";
-import { datetimeStorage, toEditorValues } from "../../core/values.js";
+import {
+  blockTypeKey,
+  blockTypeOf,
+  datetimeStorage,
+  toEditorValues,
+} from "../../core/values.js";
 import {
   deepEqual,
   defaultValues,
@@ -114,6 +120,11 @@ function fits(a: Field, b: Field, value: unknown): boolean {
         childrenKey(a) === childrenKey(b as typeof a) &&
         all(value, (node) => nodeFits(a, b as typeof a, node))
       );
+    case "blocks":
+      return (
+        blockTypeKey(a) === blockTypeKey(b as typeof a) &&
+        all(value, (item) => blockFits(a, b as typeof a, item))
+      );
     case "reference":
       return a.collection === (b as typeof a).collection;
     case "date":
@@ -143,6 +154,12 @@ const nodeFits = (a: TreeField, b: TreeField, node: unknown): boolean =>
   fieldsFit(a.fields, b.fields, node) &&
   all((node as Data)?.[childrenKey(a)], (child) => nodeFits(a, b, child));
 
+/** A block fits where its kind is offered too, with fields it fits. */
+function blockFits(a: BlocksField, b: BlocksField, item: unknown): boolean {
+  const [from, to] = [blockTypeOf(a, item), blockTypeOf(b, item)];
+  return from && to ? fieldsFit(from.fields, to.fields, item) : from === to;
+}
+
 /** Whether a value of `key` can move from one schema's field to the other's. */
 const carries = (from: Schema, to: Schema, key: string, value: unknown) =>
   from[key] !== undefined &&
@@ -159,6 +176,8 @@ function shaped(field: Field, value: unknown): boolean {
       return Array.isArray(value) && value.every((v) => shaped(field.of, v));
     case "tree":
       return Array.isArray(value) && value.every((v) => nodeShaped(field, v));
+    case "blocks":
+      return Array.isArray(value) && value.every((v) => blockShaped(field, v));
     case "multiselect":
       return Array.isArray(value) && value.every((v) => isOption(field, v));
     case "select":
@@ -201,6 +220,11 @@ const nodeShaped = (field: TreeField, node: unknown): boolean =>
   node !== null &&
   fieldsShaped(field.fields, node) &&
   all((node as Data)[childrenKey(field)], (child) => nodeShaped(field, child));
+
+function blockShaped(field: BlocksField, item: unknown): boolean {
+  const type = blockTypeOf(field, item);
+  return type !== null && fieldsShaped(type.fields, item);
+}
 
 /**
  * The entry moved to template `to` (undefined for none). Each of the new

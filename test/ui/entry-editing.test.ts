@@ -15,7 +15,6 @@ import {
   publishToggle,
   checkedSchema,
   entrySchema,
-  readOnlySchema,
   slugBox,
   slugHint,
 } from "../../src/ui/pages/entry-editing.js";
@@ -36,6 +35,8 @@ const upload = {
   previewUrl: "blob:new",
   size: 1,
 };
+
+import { readOnlySchema } from "../../src/ui/lib/utils.js";
 
 describe("bodyEnv", () => {
   it("resolves images next to the entry without an images setting", () => {

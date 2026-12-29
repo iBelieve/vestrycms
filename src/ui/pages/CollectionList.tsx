@@ -828,6 +828,8 @@ function CellValue({ field, value }: { field?: Field; value: unknown }) {
       return Array.isArray(value) ? (
         <ListValue of={field.of} items={value} />
       ) : null;
+    case "blocks":
+      return Array.isArray(value) ? <>{summarize(value)}</> : null;
     case "object":
       return <span className="v-muted">…</span>;
     default:

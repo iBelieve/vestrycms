@@ -1,6 +1,11 @@
 import type { CSSProperties } from "react";
-import type { Field, Schema } from "../../config/types.js";
-import { datetimeValue, localDate } from "../../core/values.js";
+import type { BlocksField, Field, Schema } from "../../config/types.js";
+import {
+  blockTypeKey,
+  blockTypeOf,
+  datetimeValue,
+  localDate,
+} from "../../core/values.js";
 import { isRawExpression } from "../../mdx/types.js";
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -154,6 +159,7 @@ const DEFAULTS: {
   multiselect: (field) => field.default ?? [],
   object: (field) => defaultValues(field.fields),
   array: () => [],
+  blocks: () => [],
   json: (field) => field.default ?? null,
   crop: () => undefined,
   focalPoint: () => undefined,
@@ -171,6 +177,45 @@ export function defaultValues(schema: Schema): Record<string, unknown> {
     else if (field.type === "boolean") out[key] = v;
   }
   return out;
+}
+
+/** A new block of kind `name`: its type, then its fields' defaults. */
+export const newBlock = (field: BlocksField, name: string) => ({
+  [blockTypeKey(field)]: name,
+  ...defaultValues(field.types[name].fields),
+});
+
+/**
+ * `schema` with every field read-only, nested ones included, for a
+ * read-only collection or list.
+ */
+export function readOnlySchema(schema: Schema): Schema {
+  return Object.fromEntries(
+    Object.entries(schema).map(([key, field]) => [key, readOnlyField(field)]),
+  );
+}
+
+export function readOnlyField(field: Field): Field {
+  switch (field.type) {
+    case "object":
+    case "tree":
+      return { ...field, readOnly: true, fields: readOnlySchema(field.fields) };
+    case "array":
+      return { ...field, readOnly: true, of: readOnlyField(field.of) };
+    case "blocks":
+      return {
+        ...field,
+        readOnly: true,
+        types: Object.fromEntries(
+          Object.entries(field.types).map(([name, type]) => [
+            name,
+            { ...type, fields: readOnlySchema(type.fields) },
+          ]),
+        ),
+      };
+    default:
+      return { ...field, readOnly: true };
+  }
 }
 
 export interface ValidationError {
@@ -260,6 +305,8 @@ const CHECKS: {
     Array.isArray(value) ? treeErrors(field, value, path) : [],
   array: (field, value, path, label) =>
     Array.isArray(value) ? arrayErrors(field, value, path, label) : [],
+  blocks: (field, value, path, label) =>
+    Array.isArray(value) ? blocksErrors(field, value, path, label) : [],
 };
 
 /** Each node of a tree, and its children's, checked against the tree's fields. */
@@ -281,8 +328,8 @@ function treeErrors(
   });
 }
 
-function arrayErrors(
-  field: Extract<Field, { type: "array" }>,
+function lengthErrors(
+  field: { min?: number; max?: number },
   items: unknown[],
   path: string,
   label: string,
@@ -298,15 +345,42 @@ function arrayErrors(
       path,
       message: `${label} allows at most ${field.max} items`,
     });
-  const of = field.of;
-  if (of.type === "object") {
-    items.forEach((item, i) =>
-      errors.push(
-        ...validate(of.fields, item as Record<string, unknown>, `${path}.${i}`),
-      ),
-    );
-  }
   return errors;
+}
+
+function arrayErrors(
+  field: Extract<Field, { type: "array" }>,
+  items: unknown[],
+  path: string,
+  label: string,
+): ValidationError[] {
+  const errors = lengthErrors(field, items, path, label);
+  const of = field.of;
+  if (of.type !== "object") return errors;
+  return [
+    ...errors,
+    ...items.flatMap((item, i) =>
+      validate(of.fields, item as Record<string, unknown>, `${path}.${i}`),
+    ),
+  ];
+}
+
+/** Each block checked against its kind's fields; one of no known kind is let be. */
+function blocksErrors(
+  field: BlocksField,
+  items: unknown[],
+  path: string,
+  label: string,
+): ValidationError[] {
+  return [
+    ...lengthErrors(field, items, path, label),
+    ...items.flatMap((item, i) => {
+      const type = blockTypeOf(field, item);
+      return type
+        ? validate(type.fields, item as Record<string, unknown>, `${path}.${i}`)
+        : [];
+    }),
+  ];
 }
 
 /** Short human summary of an object value, for list item headers. */
@@ -318,13 +392,29 @@ export function summarize(value: unknown, field?: Field): string {
   if (Array.isArray(value))
     return `${value.length} item${value.length === 1 ? "" : "s"}`;
   if (typeof value === "object")
-    return objectSummary(value as Record<string, unknown>, field);
+    return objectSummary(
+      value as Record<string, unknown>,
+      field?.type === "array" ? field.itemLabel : undefined,
+    );
   return "";
 }
 
+/** A block's title, from its fields alone (its type is shown beside it). */
+export function summarizeBlock(field: BlocksField, item: unknown): string {
+  const type = blockTypeOf(field, item);
+  if (!type) return "";
+  const { [blockTypeKey(field)]: _, ...values } = item as Record<
+    string,
+    unknown
+  >;
+  return objectSummary(values, type.itemLabel);
+}
+
 /** An object's item label, title-like field or first text. */
-function objectSummary(obj: Record<string, unknown>, field?: Field): string {
-  const itemLabel = field?.type === "array" ? field.itemLabel : undefined;
+function objectSummary(
+  obj: Record<string, unknown>,
+  itemLabel?: string,
+): string {
   if (itemLabel && obj[itemLabel] !== undefined) return String(obj[itemLabel]);
   for (const k of ["title", "label", "name", "heading", "id"]) {
     if (typeof obj[k] === "string" && obj[k]) return obj[k];

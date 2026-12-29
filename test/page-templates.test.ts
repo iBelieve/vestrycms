@@ -10,7 +10,7 @@ import {
   entryTemplate,
   fields,
 } from "../src/config/index.js";
-import type { CollectionConfig } from "../src/config/types.js";
+import type { BlocksField, CollectionConfig } from "../src/config/types.js";
 import { validateConfig } from "../src/config/validate.js";
 import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
@@ -424,6 +424,9 @@ describe("switchTemplate", () => {
           nav: fields.tree({ fields: { name: fields.text() } }),
           spot: fields.focalPoint({ image: "hero" }),
           any: fields.json(),
+          parts: fields.blocks({
+            types: { quote: { fields: { text: fields.text() } } },
+          }),
         },
       },
     });
@@ -434,6 +437,7 @@ describe("switchTemplate", () => {
       nav: [{ name: "a", children: [{ name: "b" }] }],
       spot: { x: 1, y: 2 },
       any: [1],
+      parts: [{ type: "quote", text: "Hi" }],
     };
     const bad = {
       hero: { image: "a.png" },
@@ -442,6 +446,7 @@ describe("switchTemplate", () => {
       rows: [{ n: "1" }],
       nav: [{ name: "a", children: [3] }],
       spot: 4,
+      parts: [{ type: "gone" }],
     };
     const old = (data: object) => ({
       data: { template: "old", ...data },
@@ -453,7 +458,7 @@ describe("switchTemplate", () => {
       template: "b",
       kind: "one",
     });
-    expect(removed(col, old(bad), "b")).toHaveLength(6);
+    expect(removed(col, old(bad), "b")).toHaveLength(7);
     expect(through(col, old(bad), "b", "old")).toEqual(old(bad));
   });
 
@@ -527,6 +532,31 @@ describe("switchTemplate", () => {
     });
     expect(through(col, entry({ name: "y" }), "b").data).toHaveProperty("nav");
     expect(through(col, entry({ n: 1 }), "b").data).not.toHaveProperty("nav");
+  });
+
+  it("carries mixed blocks whose kinds fit", () => {
+    const text = { fields: { text: fields.text() } };
+    const list = (types: BlocksField["types"], typeKey?: string) => ({
+      schema: { sections: fields.blocks({ types, typeKey }) },
+    });
+    const col = only({
+      a: list({ quote: text, stat: { fields: { n: fields.number() } } }),
+      b: list({ quote: text, stat: text }),
+      c: list({ quote: text }, "kind"),
+    });
+    const entry = (...sections: object[]) => ({
+      data: { template: "a", sections },
+      body: "",
+    });
+    const quote = { type: "quote", text: "Hi" };
+    const kept = (to: string, ...sections: object[]) =>
+      through(col, entry(...sections), to).data.sections;
+    expect(kept("b", quote)).toEqual([quote]);
+    expect(kept("b", quote, { type: "stat", n: 1 })).toBeUndefined();
+    expect(kept("c", quote)).toBeUndefined();
+    const both = entry(quote, { type: "stat", n: 1 });
+    expect(removed(col, both, "b")).toEqual(["Sections"]);
+    expect(through(col, both, "b", "a")).toEqual(both);
   });
 
   it("can leave a template that no longer exists, for none", () => {
@@ -706,6 +736,11 @@ describe("the config check", () => {
       "an unknown component",
       only({ body: { components: ["Nope"] } }),
       /unknown component "Nope"/,
+    ],
+    [
+      "a block with no fields",
+      only({ schema: { parts: { type: "blocks", types: { quote: {} } } } }),
+      /template "a": "parts" block type "quote" needs fields/,
     ],
     ["no slugs", only({ slugs: [] }), /no entry could use it/],
     ["a bad slug", only({ slugs: ["../x"] }), /not a slug/],

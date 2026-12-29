@@ -8,10 +8,12 @@ import {
   parsePathPattern,
   templateError,
 } from "../core/paths.js";
+import { blockTypeKey, innerFields } from "../core/values.js";
 import { ICON_NAMES, isIconName } from "./icons.js";
 import { isLogoUrl } from "./logo.js";
 import { applyTemplate, pageSlug, templateKey } from "./templates.js";
 import type {
+  BlocksField,
   CollectionConfig,
   BodyConfig,
   ComponentConfig,
@@ -32,19 +34,10 @@ const fail = (message: string): never => {
 function nestedFields(schema: Schema, prefix = ""): [string, Field][] {
   return Object.entries(schema).flatMap(([key, field]) => {
     const path = `${prefix}${key}`;
-    const inner =
-      field.type === "object" || field.type === "tree"
-        ? field.fields
-        : field.type === "array"
-          ? { "[]": field.of }
-          : null;
-    if (!inner) return [];
+    const inner = innerFields(field);
     return [
-      ...Object.entries(inner).map(([k, f]): [string, Field] => [
-        `${path}.${k}`,
-        f,
-      ]),
-      ...nestedFields(inner, `${path}.`),
+      ...inner.map(([k, f]): [string, Field] => [`${path}.${k}`, f]),
+      ...nestedFields(Object.fromEntries(inner), `${path}.`),
     ];
   });
 }
@@ -104,6 +97,47 @@ function checkDateDefaults(what: string, schema: Schema) {
     }
   }
 }
+
+/**
+ * Each `blocks` field, at any depth. Run before the other checks of a
+ * schema, which read the fields of every block type.
+ */
+function checkBlocks(what: string, schema: Schema, prefix = "") {
+  for (const [key, field] of Object.entries(schema)) {
+    const path = `${prefix}${key}`;
+    if (field.type === "blocks") checkBlockTypes(`${what}: "${path}"`, field);
+    checkBlocks(what, Object.fromEntries(innerFields(field)), `${path}.`);
+  }
+}
+
+/** A `blocks` field has kinds of block, whose fields leave its type key alone. */
+function checkBlockTypes(what: string, field: BlocksField) {
+  if (field.typeKey !== undefined && !isText(field.typeKey))
+    fail(`${what} typeKey must be a key`);
+  const { types } = field as { types: unknown };
+  if (!isObject(types) || !Object.keys(types).length)
+    fail(`${what} needs types, an object with at least one type of block`);
+  const typeKey = blockTypeKey(field);
+  for (const [name, type] of Object.entries(field.types)) {
+    const block = `${what} block type "${name}"`;
+    if (!isObject(type?.fields)) fail(`${block} needs fields`);
+    if (Object.hasOwn(type.fields, typeKey))
+      fail(
+        `${block} has a field "${typeKey}", the key that holds the block's type; rename the field or set typeKey`,
+      );
+    if (
+      type.itemLabel !== undefined &&
+      !Object.hasOwn(type.fields, type.itemLabel)
+    )
+      fail(`${block} itemLabel "${type.itemLabel}" is not one of its fields`);
+    checkIcon(`${block} icon`, type.icon);
+  }
+}
+
+const isText = (value: unknown) => typeof value === "string" && value !== "";
+
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * `entries` names the entries a top-level field shows in, by slug; a
@@ -182,6 +216,7 @@ export function validateConfig(config: VestryConfig) {
   for (const [key, singleton] of Object.entries(config.singletons ?? {})) {
     const what = `singleton "${key}"`;
     checkIcon(`${what} icon`, singleton.icon);
+    checkBlocks(what, singleton.schema);
     checkFilenameDates(what, singleton.schema, false);
     checkDateDefaults(what, singleton.schema);
     checkNoEntryFields(
@@ -358,6 +393,7 @@ function checkCollection(
   if (!col.path) fail(`${what} needs a path`);
   checkIcon(`${what} icon`, col.icon);
   checkBody(config, what, col.body);
+  checkBlocks(what, col.schema);
   checkFilenameDates(what, col.schema, !parsePathPattern(col.path).single);
   checkDateDefaults(what, col.schema);
   checkEntryFields(what, col);
@@ -436,6 +472,7 @@ function checkTemplateSchema(
   name: string,
   schema: Schema,
 ) {
+  checkBlocks(where, schema);
   for (const key of Object.keys(schema)) {
     if (Object.hasOwn(col.schema, key))
       fail(
@@ -584,6 +621,7 @@ function checkIcon(what: string, icon: unknown) {
 function checkComponent(name: string, component: ComponentConfig) {
   checkIcon(`component "${name}" icon`, component.icon);
   const props = component.props ?? {};
+  checkBlocks(`component "${name}"`, props);
   const dated = [...Object.entries(props), ...nestedFields(props)].find(
     ([, field]) => isFilenameDate(field),
   );
