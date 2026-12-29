@@ -14,6 +14,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { sync } from "astro";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { serializeEntry } from "../src/core/entries.js";
+
 const src = fileURLToPath(new URL("../src", import.meta.url));
 
 const VESTRY_CONFIG = `
@@ -50,6 +52,21 @@ export default defineConfig({
         landing: { schema: { offer: fields.text({ required: true }) } },
       },
     }),
+    parts: collection({
+      label: "Parts",
+      path: "src/content/parts/part-**.md",
+      schema: { title: fields.text() },
+    }),
+    ranks: collection({
+      label: "Ranks",
+      path: "src/data/ranks.yaml",
+      schema: { id: fields.number({ required: true }) },
+    }),
+    notes: collection({
+      label: "Notes",
+      path: "src/content/notes/*.yaml",
+      schema: { when: fields.text(), code: fields.text() },
+    }),
     people: collection({
       label: "People",
       path: "src/data/people.yaml",
@@ -73,7 +90,7 @@ import { z } from "astro/zod";
 import { contentCollection, contentSingleton } from "${src}/astro/index.ts";
 import config from "../vestry.config";
 
-const { posts, guides, pages, people } = config.collections;
+const { posts, guides, pages, parts, ranks, notes, people } = config.collections;
 export const collections = {
   posts: defineCollection(
     contentCollection(posts, {
@@ -91,6 +108,9 @@ export const collections = {
       }),
     }),
   ),
+  parts: defineCollection(contentCollection(parts)),
+  ranks: defineCollection(contentCollection(ranks)),
+  notes: defineCollection(contentCollection(notes)),
   people: defineCollection(contentCollection(people)),
   home: defineCollection(contentSingleton(config.singletons.home)),
 };
@@ -124,6 +144,15 @@ tags:
 `,
   "src/content/posts/_draft.md": "---\n---\n",
   "src/content/posts/_drafts/one.md": "---\n---\n",
+  "src/content/guides/index.md": "---\ntitle: Not listed\n---\n",
+  "src/content/parts/part-one.md": "---\ntitle: One\n---\n",
+  "src/content/parts/part-a/b.md": "---\ntitle: B\n---\n",
+  "src/content/parts/sub/part-x.md": "---\ntitle: Not listed\n---\n",
+  "src/data/ranks.yaml": "- id: 10\n- id: 2\n- id: 1\n",
+  "src/content/notes/a.yaml": serializeEntry("yaml", {
+    data: { when: "2026-06-14", code: "0123" },
+    body: "",
+  }),
   "src/content/guides/start/index.md": "---\ntitle: Start\n---\n",
   "src/content/guides/start/other.md": "---\ntitle: Other\n---\n",
   "src/content/pages/index.md":
@@ -202,6 +231,18 @@ describe("content collections in Astro", { timeout: 60_000 }, () => {
       },
     });
     expect(entries("guides")).toEqual({ start: { title: "Start" } });
+    expect(entries("parts")).toEqual({
+      one: { title: "One" },
+      "a/b": { title: "B" },
+    });
+    expect(entries("notes")).toEqual({
+      a: { when: "2026-06-14", code: "0123" },
+    });
+    expect(entries("ranks")).toEqual({
+      10: { id: 10 },
+      2: { id: 2 },
+      1: { id: 1 },
+    });
     expect(entries("people")).toEqual({
       Ada: { name: "Ada", id: 7 },
       Bo: { name: "Bo" },
@@ -237,6 +278,8 @@ describe("content collections in Astro", { timeout: 60_000 }, () => {
     [about, "---\ntitle: A\ntemplate: landing\n---\n", /offer/],
     [people, "- name: Ada\n- name: Ada\n", /needs its own "name"/],
     [people, "- id: 1\n", /needs its own "name"/],
+    [people, "- name:\n", /needs its own "name"/],
+    [people, '- name: 1\n- name: "1"\n', /needs its own "name"/],
   ])("refuses %s when it is wrong (%#)", async (file, content, message) => {
     await write(file, content);
     await expect(load()).rejects.toThrow(message);

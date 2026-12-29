@@ -9,7 +9,6 @@ import type {
   ArrayField,
   BlocksField,
   DateField,
-  DatetimeField,
   EntryTemplate,
   Field,
   FieldType,
@@ -89,15 +88,14 @@ interface FieldValues<F> extends Record<FieldType, unknown> {
   slug: string;
   number: number;
   boolean: boolean;
-  date: F extends DateField<boolean, infer T> ? DateValue<T> : never;
-  datetime: F extends DatetimeField<boolean, infer St, infer A>
-    ? DatetimeValue<St, A>
-    : never;
+  // A date that may or may not have a time is only known to be one or other.
+  date: DateField extends F ? Date | string : DateValue<Option<F, "time">>;
+  datetime: DatetimeValue<Option<F, "storage">, Option<F, "autoUpdate">>;
   select: F extends SelectField<boolean, infer V> ? V : never;
   multiselect: F extends MultiselectField<boolean, infer V> ? V[] : never;
   color: string;
-  image: F extends ImageField<boolean, infer D, infer St>
-    ? ImageValue<D, St>
+  image: F extends ImageField<boolean, infer D>
+    ? ImageValue<D, Option<F, "storeAs">>
     : never;
   file: string;
   reference: F extends ReferenceField<boolean, infer C>
@@ -118,16 +116,22 @@ interface FieldValues<F> extends Record<FieldType, unknown> {
     : never;
 }
 
+/** The type of a field's option, or never if it is not set. */
+type Option<F, Key extends string> = Key extends keyof F
+  ? Exclude<F[Key], undefined>
+  : never;
+
 /** A date with an optional time is kept as text, since it has no time zone. */
 type DateValue<T> = [T] extends [never] ? Date : string;
 
 /** An instant is a `Date`; a wall-clock time, which has no time zone, is text. */
 type DatetimeValue<St, A> = [St] extends [never]
-  ? [A] extends [true]
-    ? Date
-    : [A] extends [false]
-      ? string
+  ? // `autoUpdate` makes it an instant; `boolean` may or may not.
+    true extends A
+    ? [A] extends [true]
+      ? Date
       : Date | string
+    : string
   : St extends "iso"
     ? Date
     : string;
@@ -141,7 +145,7 @@ type AstroImage = z.output<ReturnType<SchemaContext["image"]>>;
  * `defaultStorage`.
  */
 type ImageValue<D extends string, St> = [St] extends [never]
-  ? D extends "public" | `public/${string}`
+  ? D extends `${"" | "/" | "./"}public${"" | `/${string}`}`
     ? string
     : string extends D
       ? AstroImage | string

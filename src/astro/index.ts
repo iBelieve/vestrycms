@@ -3,6 +3,7 @@
  * fields once. For `src/content.config.ts`; `vestry.config.ts` is bundled for
  * the control panel, so nothing it imports may import Astro.
  */
+import { createRequire } from "node:module";
 import type { SchemaContext } from "astro/content/config";
 import { file, glob, type Loader } from "astro/loaders";
 import { z } from "astro/zod";
@@ -75,8 +76,12 @@ export function contentCollection<
     loader: vestryLoader(
       config,
       pattern.single ? listLoader(config) : filesLoader(pattern),
-      (slug, data) =>
-        withTemplate(config, slug, withFilenameDate(config.schema, data, slug)),
+      (slug, loaded) => {
+        const data = pattern.single
+          ? (loaded.item as Record<string, unknown>)
+          : withFilenameDate(config.schema, loaded, slug);
+        return withTemplate(config, slug, data);
+      },
     ),
     schema: contentSchema(config.schema, options, (shared, context) =>
       config.templates ? templatesSchema(config, shared, context) : shared,
@@ -156,11 +161,12 @@ function templatesSchema(
  */
 function filesLoader(pattern: PathPattern): Loader {
   const base = dirname(pattern.prefix);
-  const start = basename(pattern.prefix);
-  const name = start ? `${start}*` : "[^_]*";
+  const start = `${basename(pattern.prefix)}[^_]*`;
   return glob({
     base: base || ".",
-    pattern: pattern.deep ? deepGlob(pattern, name) : name + pattern.suffix,
+    pattern: pattern.deep
+      ? deepGlob(start, pattern.suffix)
+      : start + pattern.suffix,
     generateId: ({ entry }) =>
       slugFromPath(pattern, joinPath(base, entry)) ?? entry,
   });
@@ -168,35 +174,48 @@ function filesLoader(pattern: PathPattern): Loader {
 
 /**
  * The glob of a path with folders (`posts/**.mdx`, `posts/**` +
- * `/index.md`): `**` spans them only as a whole segment, which Vestry's need
- * not be. Until Astro 7, dev also reads a changed file that only the `!`
- * pattern matches, so paths without folders do without one.
+ * `/index.md`). An entry's first folder or name begins with `start`, and `**`
+ * spans folders only as a whole segment, which Vestry's need not be. Until
+ * Astro 7, dev also reads a changed file that only the `!` pattern matches,
+ * so paths without folders do without one.
  */
-const deepGlob = ({ suffix }: PathPattern, name: string): string[] => [
-  suffix.startsWith("/") ? `**${suffix}` : `**/${name}${suffix}`,
+const deepGlob = (start: string, suffix: string): string[] => [
+  ...(suffix.startsWith("/")
+    ? [`${start}/**${suffix}`]
+    : [start + suffix, `${start}/**/[^_]*${suffix}`]),
   "!**/_*/**",
 ];
 
-/** Loads a collection kept in one file, by its `idField`. */
+/**
+ * Loads a collection kept in one file, by its `idField`. Each entry's data is
+ * under `item`, since Astro takes the id from the data's own `id`.
+ */
 function listLoader(config: CollectionConfig): Loader {
   const idField = config.idField ?? "id";
   return file(parsePathPattern(config.path).prefix, {
     parser: (text) => {
-      const items = parseEntryList(collectionFormat(config), text);
-      const byId = new Map(items.map((item) => [item[idField], item]));
-      if (byId.size < items.length || byId.has(undefined))
+      const entries = parseEntryList(collectionFormat(config), text).map(
+        (item) => ({ id: String(item[idField] ?? ""), item }),
+      );
+      const ids = new Set(entries.map((entry) => entry.id));
+      if (ids.size < entries.length || ids.has(""))
         throw new Error(
           `[vestry] every entry in ${config.path} needs its own "${idField}"`,
         );
-      return Object.fromEntries(byId);
+      return entries;
     },
   });
 }
 
+const { version } = createRequire(import.meta.url)("../../package.json") as {
+  version: string;
+};
+
 /**
  * Adds to Astro's loader what it cannot know: that entries it has cached are
- * out of date when their Vestry config changes (Astro only watches its own),
- * and, with `complete`, the data an entry has by its slug.
+ * out of date when their Vestry config, or Vestry itself, changes (Astro
+ * only watches its own), and, with `complete`, the data an entry has by its
+ * slug.
  */
 function vestryLoader(
   config: CollectionConfig | SingletonConfig,
@@ -206,7 +225,7 @@ function vestryLoader(
   return {
     name: "vestry",
     load: (context) => {
-      const digest = context.generateDigest(JSON.stringify(config));
+      const digest = context.generateDigest(JSON.stringify([version, config]));
       if (context.meta.get("vestry-config") !== digest) context.store.clear();
       context.meta.set("vestry-config", digest);
       return loader.load({

@@ -11,6 +11,7 @@ import {
   collection,
   type CollectionConfig,
   defineConfig,
+  type DateField,
   type Field,
   fields,
   type Schema,
@@ -117,6 +118,7 @@ describe("entry data types", () => {
         storeAs: "relative",
       }),
       public: fields.image({ required, directory: "public/images" }),
+      dotted: fields.image({ required, directory: "./public/images" }),
       name: fields.image({
         required,
         directory: "src/assets",
@@ -127,8 +129,30 @@ describe("entry data types", () => {
     expectTypeOf<typeof data.src>().toExtend<ImageMetadata>();
     expectTypeOf<typeof data.built>().toExtend<ImageMetadata>();
     expectTypeOf<typeof data.public>().toEqualTypeOf<string>();
+    expectTypeOf<typeof data.dotted>().toEqualTypeOf<string>();
     expectTypeOf<typeof data.name>().toEqualTypeOf<string>();
     expectTypeOf<typeof data.file>().toEqualTypeOf<string>();
+  });
+
+  it("reads options off copied, plain and literal fields", () => {
+    const required = true as const;
+    const data = dataOf({
+      copied: { ...fields.date({ required }), label: "Published" },
+      copiedTime: { ...fields.date({ required, time: "optional" }), label: "" },
+      plain: fields.array(fields.date() as DateField, { required }),
+      literal: { type: "date", required },
+      literalTime: { type: "datetime", required },
+      copiedIso: {
+        ...fields.datetime({ required, storage: "iso" }),
+        label: "",
+      },
+    });
+    expectTypeOf<typeof data.copied>().toEqualTypeOf<Date>();
+    expectTypeOf<typeof data.copiedTime>().toEqualTypeOf<string>();
+    expectTypeOf<typeof data.plain>().toEqualTypeOf<(Date | string)[]>();
+    expectTypeOf<typeof data.literal>().toEqualTypeOf<Date>();
+    expectTypeOf<typeof data.literalTime>().toEqualTypeOf<string>();
+    expectTypeOf<typeof data.copiedIso>().toEqualTypeOf<Date>();
   });
 
   it("types nested fields", () => {
@@ -143,6 +167,7 @@ describe("entry data types", () => {
         required: true,
         fields: { a: fields.number() },
       }),
+      table: fields.array(fields.array(fields.text(), { required: true })),
       links: fields.array({ of: link, required: true, itemLabel: "text" }),
       menu: fields.tree({
         required: true,
@@ -155,6 +180,7 @@ describe("entry data types", () => {
     expectTypeOf<typeof data.options>().toEqualTypeOf<{
       a?: number | undefined;
     }>();
+    expectTypeOf<typeof data.table>().toEqualTypeOf<string[][] | undefined>();
     expectTypeOf<typeof data.links>().toEqualTypeOf<Link[]>();
     type Node = (typeof data.menu)[number];
     expectTypeOf<Node["title"]>().toEqualTypeOf<string>();

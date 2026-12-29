@@ -139,7 +139,8 @@ function objectField(
  * object: `array({ of, addLabel })`.
  */
 function arrayField<F extends Field, R extends boolean = false>(
-  opts: Opts<ArrayField<R, F>>,
+  // A field with an `of` of its own, a nested list, is not options.
+  opts: Opts<ArrayField<R, F>> & { type?: never },
 ): NoInfer<ArrayField<R, F>>;
 function arrayField<F extends Field, R extends boolean = false>(
   of: F,

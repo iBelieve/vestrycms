@@ -40,19 +40,15 @@ const blankAsMissing = (value: unknown) => (isBlank(value) ? undefined : value);
 function fieldSchema(field: Field, context: SchemaContext): z.ZodType {
   const value = valueSchema(field, context);
   // A field for some entries (`entries`) is only required in those.
+  if (!field.required || field.entries)
+    return z.preprocess(blankAsMissing, value.optional());
+  // As in the control panel, an empty list does not fill a required field.
   return z.preprocess(
-    blankAsMissing,
-    field.required && !field.entries ? required(value) : value.optional(),
+    (given) =>
+      Array.isArray(given) && !given.length ? undefined : blankAsMissing(given),
+    value.refine((result) => result !== undefined, "Required"),
   );
 }
-
-/** As in the control panel, an empty list does not fill a required field. */
-const required = (schema: z.ZodType) =>
-  schema.refine(
-    (value) =>
-      value !== undefined && !(Array.isArray(value) && value.length === 0),
-    "Required",
-  );
 
 type ValueSchemas = {
   [Type in Field["type"]]: (
@@ -86,7 +82,7 @@ const VALUES: ValueSchemas = {
     return schema;
   },
   boolean: () => z.boolean(),
-  date: (field) => (field.time ? wallClock : instant),
+  date: (field) => (field.time ? dateOrTime : instant),
   datetime: (field) =>
     datetimeStorage(field) === "local" ? wallClock : instant,
   select: (field) => z.enum(field.options.map((option) => option.value)),
@@ -132,24 +128,22 @@ function limitLength(field: { maxLength?: number }): z.ZodString {
 
 /**
  * A list, without the blank items an editor added and never filled in. As in
- * the control panel, `min` is for a list with something in it: whether it can
- * be empty is up to `required`.
+ * the control panel, `min` and `max` count those, and `min` is for a list
+ * with something in it: whether it can be empty is up to `required`.
  */
 const listOf = (
   item: z.ZodType,
   { min = 0, max = Infinity }: { min?: number; max?: number },
 ) =>
-  z.preprocess(
-    (value) =>
-      Array.isArray(value) ? value.filter((one) => !isBlank(one)) : value,
-    z
-      .array(item)
-      .refine(
-        (items) => !items.length || items.length >= min,
-        `Needs at least ${min} items`,
-      )
-      .refine((items) => items.length <= max, `Allows at most ${max} items`),
-  );
+  z
+    .array(z.unknown())
+    .refine(
+      (items) => !items.length || items.length >= min,
+      `Needs at least ${min} items`,
+    )
+    .refine((items) => items.length <= max, `Allows at most ${max} items`)
+    .transform((items) => items.filter((one) => !isBlank(one)))
+    .pipe(z.array(item));
 
 /** A block of any of the field's kinds. */
 function blockSchema(field: BlocksField, context: SchemaContext): z.ZodType {
@@ -167,14 +161,21 @@ function blockSchema(field: BlocksField, context: SchemaContext): z.ZodType {
 const instant = z.union([z.date(), z.string()]).pipe(z.coerce.date());
 
 /**
- * A date or time without a time zone, as text: `2026-06-14` or
- * `2026-06-14T09:00`. YAML reads an unquoted one as a `Date` in UTC.
+ * A time without a time zone, as text, `2026-06-14T09:00`. YAML reads an
+ * unquoted one as a `Date` in UTC, which `toText` writes back.
  */
-const wallClock = z
-  .union([z.date(), z.string()])
-  .transform((value) =>
-    typeof value === "string"
-      ? value
-      : value.toISOString().replace(/T00:00:00\.000Z$|:\d\d\.\d+Z$/, ""),
-  )
-  .refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
+const zoneless = (toText: (date: Date) => string) =>
+  z
+    .union([z.date(), z.string()])
+    .transform((value) => (typeof value === "string" ? value : toText(value)))
+    .refine((value) => !Number.isNaN(Date.parse(value)), "Invalid date");
+
+const wallClock = zoneless((date) => date.toISOString().slice(0, 16));
+
+/** The same for a date whose time is optional: at midnight, it has none. */
+const dateOrTime = zoneless((date) =>
+  date
+    .toISOString()
+    .slice(0, 16)
+    .replace(/T00:00$/, ""),
+);

@@ -77,20 +77,23 @@ export function needsYamlQuotes(value: string): boolean {
 export function stringifyFrontmatter(data: Record<string, unknown>): string {
   const clean = stripUndefined(data);
   if (Object.keys(clean).length === 0) return "";
-  const doc = new YamlDocument(clean);
+  return astroYaml(clean).replace(/\n$/, "");
+}
+
+/** YAML whose strings Astro's parser reads as strings too. */
+function astroYaml(data: Record<string, unknown>): string {
+  const doc = new YamlDocument(data);
   visitYaml(doc, {
     Scalar(_key, node) {
       if (typeof node.value === "string" && needsYamlQuotes(node.value))
         node.type = "QUOTE_DOUBLE";
     },
   });
-  return doc
-    .toString({
-      lineWidth: 0,
-      defaultStringType: "PLAIN",
-      defaultKeyType: "PLAIN",
-    })
-    .replace(/\n$/, "");
+  return doc.toString({
+    lineWidth: 0,
+    defaultStringType: "PLAIN",
+    defaultKeyType: "PLAIN",
+  });
 }
 
 export function serializeEntry(
@@ -106,7 +109,7 @@ export function serializeEntry(
       return body ? `---\n${fm}\n---\n\n${body}\n` : `---\n${fm}\n---\n`;
     }
     case "yaml":
-      return stringifyYaml(stripUndefined(entry.data), { lineWidth: 0 });
+      return astroYaml(stripUndefined(entry.data));
     case "json":
       return `${JSON.stringify(stripUndefined(entry.data), null, 2)}\n`;
   }

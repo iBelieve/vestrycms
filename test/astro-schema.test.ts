@@ -63,6 +63,18 @@ describe("generated schemas", () => {
       "2026-06-14T09:00",
     ],
     [
+      "wall-clock midnight YAML has read",
+      fields.datetime(),
+      new Date("2026-06-14T00:00:00Z"),
+      "2026-06-14T00:00",
+    ],
+    [
+      "list of lists",
+      fields.array(fields.array(fields.text())),
+      [["a"], []],
+      [["a"], []],
+    ],
+    [
       "instant",
       fields.datetime({ storage: "iso" }),
       "2026-06-14T09:00:00.000Z",
@@ -182,6 +194,9 @@ describe("generated schemas", () => {
     [fields.array(fields.text(), { required: true }), []],
     [fields.array(fields.text(), { min: 2 }), []],
     [fields.array(fields.text(), { min: 2 }), ["a"]],
+    [fields.array(fields.text(), { min: 2 }), ["a", ""]],
+    [fields.array(fields.text(), { required: true }), [""]],
+    [fields.array(fields.text(), { max: 1 }), ["a", ""]],
     [fields.array(fields.text(), { max: 1 }), ["a", "b"]],
     [fields.multiselect({ options, required: true }), []],
     [link, {}],
