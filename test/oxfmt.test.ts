@@ -312,3 +312,140 @@ describe.each([
     });
   },
 );
+
+/**
+ * A site in a folder of a monorepo that is formatted from its root: the
+ * repository's config, ignore file and `.editorconfig` apply, their patterns
+ * matching the site's files by their path from the root.
+ */
+describe("formatting as Oxfmt, for a site in a monorepo formatted from its root", () => {
+  const site = "sites/blog";
+  const siteFiles = Object.fromEntries(
+    Object.entries(files).filter(([name]) => !name.startsWith("content/")),
+  );
+  let repo: string;
+
+  beforeAll(async () => {
+    repo = await mkdtemp(path.join(tmpdir(), "vestry-oxfmt-monorepo-"));
+    await mkdir(path.join(repo, ".git"));
+    await writeFile(
+      path.join(repo, ".oxfmtrc.json"),
+      JSON.stringify({
+        printWidth: 72,
+        overrides: [
+          {
+            files: [`${site}/notes/**`],
+            excludeFiles: ["**/keep.md"],
+            options: { proseWrap: "always", printWidth: 50 },
+          },
+        ],
+        ignorePatterns: [`${site}/drafts/`],
+      }),
+    );
+    await writeFile(
+      path.join(repo, ".editorconfig"),
+      `root = true\n[${site}/data/*.json]\nindent_style = tab\n`,
+    );
+    await writeFile(path.join(repo, ".prettierignore"), `${site}/ignored.md\n`);
+    for (const [name, text] of Object.entries(siteFiles)) {
+      const file = path.join(repo, site, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, text);
+    }
+    await exec(oxfmtBin, ["."], { cwd: repo });
+  });
+
+  afterAll(() => rm(repo, { recursive: true, force: true }));
+
+  it("has files Oxfmt changes and files it leaves alone", async () => {
+    const read = (name: string) =>
+      readFile(path.join(repo, site, name), "utf8");
+    expect(await read("notes/a.md")).not.toBe(siteFiles["notes/a.md"]);
+    expect(await read("data/nav.json")).toContain("\t");
+    expect(await read("drafts/x.md")).toBe(siteFiles["drafts/x.md"]);
+    expect(await read("ignored.md")).toBe(siteFiles["ignored.md"]);
+  });
+
+  it.each(Object.keys(siteFiles))("%s", async (name) => {
+    const source = await formatterModule(path.join(repo, site));
+    const modulePath = path.join(repo, `formatter-${Math.random()}.mjs`);
+    await writeFile(modulePath, source);
+    const mod = (await import(
+      /* @vite-ignore */ pathToFileURL(modulePath).href
+    )) as typeof import("virtual:vestry/formatter");
+    expect(mod.pathPrefix).toBe(site);
+    const text = siteFiles[name];
+    const matched = `${mod.pathPrefix}/${name}`;
+    const ignored = mod.ignore.some((source) => ignoreMatcher(source)(matched));
+    const formatted = ignored
+      ? text
+      : await mod.formatFile(text, {
+          ...optionsFor(matched, mod.settings),
+          filepath: name,
+        });
+    expect(formatted).toBe(await readFile(path.join(repo, site, name), "utf8"));
+  });
+});
+
+/**
+ * A site that is formatted from its own folder of a monorepo (its Oxfmt
+ * config there), with the `.editorconfig` at the repository's top, as for
+ * the Wartburg site in `web/`: Oxfmt reads the nearest `.editorconfig` up
+ * the tree, and matches its globs from that file's folder.
+ */
+describe("formatting as Oxfmt, for a site run from its own folder with the repository's .editorconfig", () => {
+  const site = "web";
+  const siteFiles = Object.fromEntries(
+    Object.entries(files).filter(([name]) => !name.startsWith("content/")),
+  );
+  let repo: string;
+
+  beforeAll(async () => {
+    repo = await mkdtemp(path.join(tmpdir(), "vestry-oxfmt-web-"));
+    await mkdir(path.join(repo, ".git"));
+    await mkdir(path.join(repo, site));
+    await writeFile(
+      path.join(repo, site, ".oxfmtrc.json"),
+      JSON.stringify({ proseWrap: "always", ignorePatterns: ["drafts/"] }),
+    );
+    await writeFile(path.join(repo, site, ".prettierignore"), "ignored.md\n");
+    await writeFile(
+      path.join(repo, ".editorconfig"),
+      `root = true\n[*]\nindent_size = 4\n[${site}/notes/*.md]\nmax_line_length = 40\n[notes/*.md]\nmax_line_length = 70\n`,
+    );
+    for (const [name, text] of Object.entries(siteFiles)) {
+      const file = path.join(repo, site, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, text);
+    }
+    await exec(oxfmtBin, ["."], { cwd: path.join(repo, site) });
+  });
+
+  afterAll(() => rm(repo, { recursive: true, force: true }));
+
+  it("has files the repository's .editorconfig changes", async () => {
+    // Wrapped at the 40 columns of its `web/notes/*.md` section, not 70.
+    const a = await readFile(path.join(repo, site, "notes/a.md"), "utf8");
+    expect(a).toContain("\nA paragraph of plain prose that runs on\n");
+  });
+
+  it.each(Object.keys(siteFiles))("%s", async (name) => {
+    const source = await formatterModule(path.join(repo, site));
+    const modulePath = path.join(repo, `formatter-${Math.random()}.mjs`);
+    await writeFile(modulePath, source);
+    const mod = (await import(
+      /* @vite-ignore */ pathToFileURL(modulePath).href
+    )) as typeof import("virtual:vestry/formatter");
+    expect(mod.pathPrefix).toBe("");
+    expect(mod.settings.editorconfigPrefix).toBe(site);
+    const text = siteFiles[name];
+    const ignored = mod.ignore.some((source) => ignoreMatcher(source)(name));
+    const formatted = ignored
+      ? text
+      : await mod.formatFile(text, {
+          ...optionsFor(name, mod.settings),
+          filepath: name,
+        });
+    expect(formatted).toBe(await readFile(path.join(repo, site, name), "utf8"));
+  });
+});

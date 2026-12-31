@@ -7,6 +7,7 @@ import type {
   FormatRule,
   FormatSettings,
 } from "../core/format-options.js";
+import { findGitRoot, foldersUpTo, pathFrom } from "./git.js";
 
 /**
  * Oxfmt formats JavaScript and TypeScript itself, and Markdown, MDX, YAML
@@ -117,7 +118,7 @@ export async function oxfmtSettings(
         })),
         ...associationRules(associations),
       ],
-      editorconfig: readEditorconfig(root),
+      ...readEditorconfig(root),
     },
     ignorePatterns,
   };
@@ -165,12 +166,26 @@ export function parseJsonc(text: string): OxfmtConfig {
 }
 
 /**
- * The root `.editorconfig`'s sections (Oxfmt reads only that one file, and
- * ignores `root`). `optionsFor` turns a file's properties into options.
+ * The sections of the `.editorconfig` Oxfmt reads: the nearest, from the
+ * folder it runs from up to the top of the git checkout (only that one
+ * file; Oxfmt ignores `root`). Its globs match a file by its path from the
+ * `.editorconfig`'s own folder, so one above gives the path from there to
+ * this folder (`editorconfigPrefix`). `optionsFor` turns a file's
+ * properties into options.
  */
-function readEditorconfig(root: string): EditorconfigSection[] {
-  const file = path.join(root, ".editorconfig");
-  return existsSync(file) ? parseEditorconfig(readFileSync(file, "utf8")) : [];
+function readEditorconfig(
+  root: string,
+): Pick<FormatSettings, "editorconfig" | "editorconfigPrefix"> {
+  for (const dir of foldersUpTo(root, findGitRoot(root))) {
+    const file = path.join(dir, ".editorconfig");
+    if (!existsSync(file)) continue;
+    const prefix = pathFrom(dir, root);
+    return {
+      editorconfig: parseEditorconfig(readFileSync(file, "utf8")),
+      ...(prefix && { editorconfigPrefix: prefix }),
+    };
+  }
+  return { editorconfig: [] };
 }
 
 /** The properties Oxfmt reads. */

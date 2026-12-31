@@ -11,7 +11,10 @@
  */
 
 export interface TreeEntry {
-  /** Repository-relative path, posix separators. */
+  /**
+   * Path from the site's root, posix separators: the repository's root, or
+   * the site's folder in a monorepo.
+   */
   path: string;
   /** Git blob SHA (or a content hash for sources without git). */
   sha: string;
@@ -44,6 +47,13 @@ export interface CommitOptions {
   author?: { name: string; email: string };
   /** Required for optimistic concurrency: the head the client last saw. */
   expectedHead?: string;
+  /**
+   * False for a save that takes away something other files may refer to
+   * (a list entry renamed or deleted): if someone else pushed meanwhile,
+   * which may have added such a reference, it is a conflict rather than
+   * committed again on top. A save that deletes a file never is.
+   */
+  rebase?: boolean;
 }
 
 export interface SourceInfo {
@@ -78,6 +88,11 @@ export interface SourceCommit {
   url: string | null;
   author: { name: string; email: string | null };
   checks: SourceCheckRun[];
+  /**
+   * For a site in a folder of its repository: the commit changed nothing in
+   * the folder (another project's), so it counts only if it built the site.
+   */
+  outsideFolder?: boolean;
 }
 
 export interface ContentSource {
@@ -92,7 +107,9 @@ export interface ContentSource {
   commit(changes: FileChange[], options: CommitOptions): Promise<CommitInfo>;
   /**
    * The branch's latest commits, newest first, with their check runs. For
-   * the deploy status; sources without builds leave it out.
+   * the deploy status; sources without builds leave it out. A source for a
+   * site in a folder adds the latest commits that changed the folder, after
+   * the branch's, so it may return up to twice `limit`.
    */
   recentCommits?(limit: number): Promise<SourceCommit[]>;
   /**
