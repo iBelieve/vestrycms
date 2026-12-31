@@ -3,7 +3,13 @@
  * normalisation, automatic fields and the order of sort values. Pure
  * functions, no I/O.
  */
-import type { CollectionConfig, Field, Schema } from "../config/types.js";
+import type {
+  BlocksField,
+  BlockType,
+  CollectionConfig,
+  Field,
+  Schema,
+} from "../config/types.js";
 import {
   basename,
   dateFromSlug,
@@ -13,9 +19,49 @@ import {
   normalizePath,
   relativePath,
   resolveRelative,
+  datedPart,
 } from "./paths.js";
 
 export { dateFromSlug, slugWithDate, slugWithoutDate } from "./paths.js";
+
+/** The key that names each block's kind in a `blocks` field. */
+export const blockTypeKey = (field: BlocksField) => field.typeKey ?? "type";
+
+/** The kind of block an item says it is, or null if the field has no such kind. */
+export function blockTypeOf(
+  field: BlocksField,
+  item: unknown,
+): BlockType | null {
+  if (!item || typeof item !== "object") return null;
+  const name = (item as Record<string, unknown>)[blockTypeKey(field)];
+  return typeof name === "string" && Object.hasOwn(field.types, name)
+    ? field.types[name]
+    : null;
+}
+
+/** The fields directly inside a field, each with its key (`[]` for a list's items). */
+export function innerFields(field: Field): [string, Field][] {
+  switch (field.type) {
+    case "object":
+    case "tree":
+      return Object.entries(field.fields);
+    case "array":
+      return [["[]", field.of]];
+    case "blocks":
+      return Object.entries(field.types).flatMap(([name, type]) =>
+        Object.entries(type.fields).map(([key, inner]): [string, Field] => [
+          `${name}.${key}`,
+          inner,
+        ]),
+      );
+    default:
+      return [];
+  }
+}
+
+/** Whether `test` holds for a field or any field inside it. */
+const someField = (field: Field, test: (field: Field) => boolean): boolean =>
+  test(field) || innerFields(field).some(([, inner]) => someField(inner, test));
 
 export function walkValues(
   schema: Schema,
@@ -46,6 +92,14 @@ function walkValue(
   if (field.type === "array" && Array.isArray(value)) {
     return value.map((v) => walkValue(field.of, v, fn));
   }
+  if (field.type === "blocks" && Array.isArray(value)) {
+    return value.map((item) => {
+      const type = blockTypeOf(field, item);
+      return type
+        ? walkValues(type.fields, item as Record<string, unknown>, fn)
+        : item;
+    });
+  }
   if (field.type === "tree" && Array.isArray(value)) {
     const key = field.childrenKey ?? "children";
     const walkNodes = (nodes: unknown[]): unknown[] =>
@@ -64,6 +118,7 @@ function walkValue(
 /** Field types whose values are too large, or too structured, for a list. */
 const HEAVY_FIELDS = new Set<Field["type"]>([
   "array",
+  "blocks",
   "object",
   "tree",
   "markdown",
@@ -72,13 +127,8 @@ const HEAVY_FIELDS = new Set<Field["type"]>([
 ]);
 
 /** Whether a field is, or contains, a reference to another entry. */
-function holdsReference(field: Field): boolean {
-  if (field.type === "reference") return true;
-  if (field.type === "object" || field.type === "tree")
-    return Object.values(field.fields).some(holdsReference);
-  if (field.type === "array") return holdsReference(field.of);
-  return false;
-}
+const holdsReference = (field: Field) =>
+  someField(field, (f) => f.type === "reference");
 
 /**
  * The part of an entry's data that listings carry. Entry lists (and the
@@ -403,15 +453,12 @@ export function referencesCollection(
   schema: Schema,
   collection: string,
 ): boolean {
-  const refers = (field: Field): boolean => {
-    if (field.type === "reference") return field.collection === collection;
-    if (field.type === "object")
-      return Object.values(field.fields).some(refers);
-    if (field.type === "array") return refers(field.of);
-    if (field.type === "tree") return Object.values(field.fields).some(refers);
-    return false;
-  };
-  return Object.values(schema).some(refers);
+  return Object.values(schema).some((field) =>
+    someField(
+      field,
+      (f) => f.type === "reference" && f.collection === collection,
+    ),
+  );
 }
 
 /**
@@ -467,6 +514,22 @@ export function compareSortValues(a: unknown, b: unknown, dir: number): number {
   // depend on where the entries started.
   if (typeof av !== typeof bv) return typeof av === "number" ? -dir : dir;
   return av < bv ? -dir : av > bv ? dir : 0;
+}
+
+/**
+ * The order of entries whose collection sets no `sort`: those with a date
+ * in their slug newest first (by the slug, from the date on), then the rest
+ * by title.
+ */
+export function compareUnsorted(
+  a: { slug: string; title: string },
+  b: { slug: string; title: string },
+): number {
+  return (
+    compareSortValues(datedPart(a.slug), datedPart(b.slug), -1) ||
+    a.title.localeCompare(b.title) ||
+    (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0)
+  );
 }
 
 /** What a list shows as "—": no value, "", or a list of only those. */

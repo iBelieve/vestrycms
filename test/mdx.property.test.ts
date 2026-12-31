@@ -3,7 +3,7 @@
  * must survive a save and a reload. The fixtures cover syntax the parser
  * reads; these cover what the serializer writes for arbitrary editor content.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { parseMdx, serializeMdx } from "../src/mdx/index.js";
 import type { PMMark, PMNode } from "../src/mdx/types.js";
@@ -368,8 +368,8 @@ function knownHazard(source: string, format: Format) {
 }
 
 describe.each<Format>(["mdx", "md"])("%s save and reload", (format) => {
-  it("writes a file that saves back unchanged", () => {
-    fc.assert(
+  it("writes a file that saves back unchanged", async () => {
+    await fc.assert(
       fc.property(docArbs[format], (doc) => {
         const once = save(doc, format);
         fc.pre(!knownHazard(once, format));
@@ -378,8 +378,8 @@ describe.each<Format>(["mdx", "md"])("%s save and reload", (format) => {
     );
   });
 
-  it("keeps every block, character and mark", () => {
-    fc.assert(
+  it("keeps every block, character and mark", async () => {
+    await fc.assert(
       fc.property(docArbs[format], (doc) => {
         const once = save(doc, format);
         fc.pre(!knownHazard(once, format));

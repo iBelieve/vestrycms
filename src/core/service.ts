@@ -3,6 +3,7 @@ import type {
   AssetContainerConfig,
   CollectionConfig,
   EntryFormat,
+  Field,
   Schema,
   SingletonConfig,
   VestryConfig,
@@ -10,7 +11,9 @@ import type {
 import {
   applyAutoFields,
   compareSortValues,
+  compareUnsorted,
   filenameDateKey,
+  innerFields,
   referencesCollection,
   rewriteReferences,
   slugWithDate,
@@ -904,14 +907,13 @@ export class ContentService {
     }
     for (const a of Object.values(this.config.assets ?? {}))
       dirs.add(normalizePath(a.directory));
-    const addSchemaDirs = (schema: Schema) => {
-      for (const f of Object.values(schema)) {
-        if (f.type === "image" || f.type === "file")
-          dirs.add(normalizePath(f.directory));
-        if (f.type === "object") addSchemaDirs(f.fields);
-        if (f.type === "array") addSchemaDirs({ item: f.of });
-      }
+    const addFieldDirs = (f: Field) => {
+      if (f.type === "image" || f.type === "file")
+        dirs.add(normalizePath(f.directory));
+      for (const [, inner] of innerFields(f)) addFieldDirs(inner);
     };
+    const addSchemaDirs = (schema: Schema) =>
+      Object.values(schema).forEach(addFieldDirs);
     for (const c of Object.values(this.config.collections ?? {}))
       addSchemaDirs(c.schema);
     for (const s of Object.values(this.config.singletons ?? {}))
@@ -1051,7 +1053,9 @@ function statusOf(
  * sort field come last, and entries with the same value (or none) are in
  * title order, then slug order. The tree keeps this order among siblings,
  * so pages ordered by an `order` field that only some of them set list the
- * ordered ones first, then the rest alphabetically.
+ * ordered ones first, then the rest alphabetically. Without a `sort`,
+ * entries with a date in their slug come newest first, then the rest in
+ * title order.
  */
 function sortEntries(
   col: CollectionConfig,
@@ -1061,8 +1065,7 @@ function sortEntries(
   const field = col.sort?.field;
   const bySlug = (a: EntrySummary, b: EntrySummary) =>
     a.slug < b.slug ? -dir : a.slug > b.slug ? dir : 0;
-  // Without a sort field, entries go by slug (newest first for dated ones).
-  if (!field) return [...entries].sort(bySlug);
+  if (!field) return [...entries].sort(compareUnsorted);
   return [...entries].sort(
     (a, b) =>
       compareSortValues(a.data[field], b.data[field], dir) ||

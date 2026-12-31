@@ -116,32 +116,40 @@ export default function vestry(
               index: isDev ? null : getIndex,
             });
           },
-          configureServer(server) {
-            if (!isDev) return;
-            const api = createApi({
-              config: site,
-              index: { builtAt: "", files: {} },
-              basePath,
-              env: readEnv,
-              localSource:
-                mode === "github" ? undefined : new LocalSource(root),
-              auth:
-                mode === "local"
-                  ? undefined
-                  : devAuth(root, config, readEnv, (line) => logger.info(line)),
-            });
-            const handler = nodeToFetchHandler(api.handle);
-            server.middlewares.use((req, res, next) => {
-              if (
-                !req.url?.startsWith(`${api.apiPrefix}/`) &&
-                req.url !== api.apiPrefix
-              )
-                return next();
-              void handler(req, res, next);
-            });
-            logger.info(
-              `Control panel at ${basePath} (${modeDescription(mode, site)})`,
-            );
+          configureServer: {
+            // The Cloudflare Vite plugin's own middleware sends the paths in
+            // `assets.run_worker_first` to the Worker, which can't read the
+            // project directory, so the API has to answer before it.
+            order: "pre",
+            handler(server) {
+              if (!isDev) return;
+              const api = createApi({
+                config: site,
+                index: { builtAt: "", files: {} },
+                basePath,
+                env: readEnv,
+                localSource:
+                  mode === "github" ? undefined : new LocalSource(root),
+                auth:
+                  mode === "local"
+                    ? undefined
+                    : devAuth(root, config, readEnv, (line) =>
+                        logger.info(line),
+                      ),
+              });
+              const handler = nodeToFetchHandler(api.handle);
+              server.middlewares.use((req, res, next) => {
+                if (
+                  !req.url?.startsWith(`${api.apiPrefix}/`) &&
+                  req.url !== api.apiPrefix
+                )
+                  return next();
+                void handler(req, res, next);
+              });
+              logger.info(
+                `Control panel at ${basePath} (${modeDescription(mode, site)})`,
+              );
+            },
           },
         };
 
@@ -154,11 +162,17 @@ export default function vestry(
           },
         });
 
-        injectRoute({
-          pattern: `${basePath}/api/[...path]`,
-          entrypoint: "vestrycms/pages/api",
-          prerender: false,
-        });
+        // The dev server's middleware answers the API, so dev leaves the route
+        // out. With the Cloudflare adapter, Vite would otherwise discover the
+        // API's dependencies once the Worker had started, and the reload to
+        // optimize them crashes the first `astro dev` of a fresh clone.
+        if (!isDev) {
+          injectRoute({
+            pattern: `${basePath}/api/[...path]`,
+            entrypoint: "vestrycms/pages/api",
+            prerender: false,
+          });
+        }
         injectRoute({
           pattern: `${basePath}/[...path]`,
           entrypoint: "vestrycms/pages/admin.astro",

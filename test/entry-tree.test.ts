@@ -34,6 +34,35 @@ describe("relativeTitle", () => {
 });
 
 describe("treeRows", () => {
+  it("puts folders in order by name when nothing sorts the entries", () => {
+    const rows = treeRows(
+      [
+        entry("zebra/z", "Aardvark"),
+        entry("mango/y", "Banana"),
+        entry("banana", "Next to mango"),
+        entry("apple/x", "Zoo"),
+        entry("2025/a", "A"),
+        entry("2026/b", "B"),
+        // Without a title, an entry is titled by its slug.
+        entry("apple/advent", "apple/advent"),
+        entry("apple/baptism", "Baptism"),
+      ],
+      new Set(["apple"]),
+      true,
+    );
+    expect(rows.map((r) => r.path)).toEqual([
+      "2026",
+      "2025",
+      "apple",
+      "apple/advent",
+      "apple/baptism",
+      "apple/x",
+      "mango",
+      "banana",
+      "zebra",
+    ]);
+  });
+
   it("shows the roots, with how many rows sit under each", () => {
     expect(
       treeRows(entries, new Set()).map((r) => [r.path, r.label, r.children]),

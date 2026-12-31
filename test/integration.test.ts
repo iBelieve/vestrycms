@@ -523,7 +523,7 @@ describe("the integration", () => {
   type Plugin = {
     resolveId(id: string): string | null;
     load(id: string): Promise<string | null> | string | null;
-    configureServer(server: unknown): void;
+    configureServer: { order: string; handler(server: unknown): void };
   };
 
   /** Run `astro:config:setup` and return what it registered. */
@@ -572,6 +572,13 @@ describe("the integration", () => {
     expect(optimizeDeps.every((dep) => dep.startsWith("vestrycms > "))).toBe(
       true,
     );
+  });
+
+  it("leaves the API route to the dev server's middleware in dev", () => {
+    const { routes, plugin } = setUp("dev");
+    expect(routes.map((r) => r.pattern)).toEqual(["/admin/[...path]"]);
+    // Ahead of the Cloudflare plugin's, which may send /admin to the Worker.
+    expect(plugin.configureServer.order).toBe("pre");
   });
 
   it("resolves only its own virtual modules", () => {
@@ -632,7 +639,7 @@ describe("the integration", () => {
       res: ServerResponse,
       next: (err?: unknown) => void,
     ) => unknown)[] = [];
-    plugin.configureServer({
+    plugin.configureServer.handler({
       middlewares: { use: (fn: never) => added.push(fn) },
     });
     return added[0];

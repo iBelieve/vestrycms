@@ -253,6 +253,17 @@ export function dateFromSlug(slug: string): string | null {
   return SLUG_DATE.exec(splitSlug(slug)[1])?.[1] ?? null;
 }
 
+const DATED = /(?:^|\/)((?:19|20)\d{2}(?:[-/].*)?)$/;
+
+/**
+ * The part of a slug from a year on, if its name or one of its folders begins
+ * with one: `2026-11-13-title`, `2026/title`, `reports/2026`, `2026-easter`.
+ * A folder's slug ends in `/`. Later dates come later in text order.
+ */
+export function datedPart(slug: string): string | null {
+  return DATED.exec(slug)?.[1] ?? null;
+}
+
 /** The slug without its file name's date prefix, if it has one. */
 export function slugWithoutDate(slug: string): string {
   const [dir, name] = splitSlug(slug);

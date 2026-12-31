@@ -24,6 +24,7 @@ export type FieldType =
   | "reference"
   | "object"
   | "array"
+  | "blocks"
   | "markdown"
   | "code"
   | "json"
@@ -205,6 +206,35 @@ export interface ArrayField extends FieldBase<"array"> {
   addLabel?: string;
 }
 
+/** One of the kinds of block a `blocks` field holds. */
+export interface BlockType {
+  /** Name in the add menu and on the block. Defaults to a title-cased version of the key. */
+  label?: string;
+  /** Help text in the add menu. */
+  description?: string;
+  /** The icon in the add menu and on the block, as for a collection's `icon`. */
+  icon?: string;
+  fields: Schema;
+  /** Field key to use as the block's title in the list. */
+  itemLabel?: string;
+}
+
+/**
+ * A list of blocks of different kinds (page sections, for example). Each
+ * item is an object that names its kind under `typeKey`, beside that
+ * kind's own fields: `{ type: "quote", text: "…" }`.
+ */
+export interface BlocksField extends FieldBase<"blocks"> {
+  /** The kinds of block, by the name written under `typeKey`. */
+  types: Record<string, BlockType>;
+  /** Key that names each item's kind. Defaults to "type". */
+  typeKey?: string;
+  min?: number;
+  max?: number;
+  /** Label used on the "Add" button. Defaults to "Add block". */
+  addLabel?: string;
+}
+
 export interface MarkdownField extends FieldBase<"markdown"> {
   /** Component names (from `config.components`) that may be inserted. */
   components?: string[];
@@ -284,6 +314,7 @@ export type Field =
   | ReferenceField
   | ObjectField
   | ArrayField
+  | BlocksField
   | MarkdownField
   | CodeField
   | JsonField
@@ -381,6 +412,12 @@ export interface CollectionConfig {
     template?: string;
   };
   status?: StatusConfig;
+  /**
+   * The order of the entry list. Without it, entries whose slug, or a
+   * folder in it, begins with a year (`2026-11-13-title`, `2026/11/title`,
+   * `reports/2026`) come first, newest on top, and the rest are in title
+   * order.
+   */
   sort?: SortConfig;
   /**
    * Columns of the entry list, in order. The title always shows, as the

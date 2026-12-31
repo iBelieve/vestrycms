@@ -26,6 +26,26 @@ while Vestry is below 1.0, a minor version may change behaviour.
   up at the top of the repository (its config, `.prettierignore` and
   `.editorconfig`) is found and applied to the site's files by their path
   from there.
+- **Mixed blocks.** `fields.blocks` is a list whose items are of different
+  kinds, such as the sections of a page, each with its own fields. The
+  editor picks the kind from a menu, and an item is stored flat with its
+  kind under `type` (or `typeKey`).
+
+### Fixed
+
+- Removing or duplicating an item of a list no longer opens a different
+  item than the one being edited.
+- A menu that would run off the bottom of the window opens upwards, and is
+  no taller than the room it has.
+- A `readOnly` list can no longer be added to, reordered or edited.
+- Images in the nodes of a `tree` field show in the editor when no other
+  field or asset container uses their directory.
+- **`astro dev` with `/admin/*` in `run_worker_first`.** The Cloudflare
+  adapter sent the control panel's API requests to the Worker, which
+  answered that Vestry isn't configured. The dev server now answers them
+  first.
+- **The first `astro dev` with the Cloudflare adapter** no longer crashes
+  when Vite's dependency cache is empty.
 
 ### Changed
 
@@ -35,6 +55,10 @@ while Vestry is below 1.0, a minor version may change behaviour.
   files is still a conflict, as is any push under a save that deletes or
   renames a file. This matters most in a monorepo, where
   other projects push often.
+- **A collection without a `sort` lists its entries A to Z by title.** They
+  used to be in reverse order of their slugs. Entries whose slug, or a
+  folder in it, begins with a year (`2026-11-13-title`, `2026/11/title` or
+  `reports/2026`) still come first, newest on top.
 - **Prettier is detected from the project's config or `package.json`**
   (a Prettier config, or `prettier` in `dependencies` or
   `devDependencies`), not from whether it can be resolved, so a Prettier
