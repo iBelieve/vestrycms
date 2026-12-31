@@ -291,7 +291,9 @@ export class GitHubSource implements ContentSource {
       // a commit it can't find (yet). Only the first means the site has no
       // files: taking the second for it would let a save overwrite a list
       // file it read as missing. Looking the commit up throws for that one.
-      await this.#treeShaForCommit(commitSha);
+      // It is asked of GitHub, not the cache: our own commits are cached
+      // before GitHub may serve them.
+      await this.#request(`/repos/${this.repoPath}/git/commits/${commitSha}`);
       return [];
     }
     if (data.truncated) {

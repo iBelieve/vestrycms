@@ -271,6 +271,19 @@ describe("GitHubSource in a folder of the repository", () => {
       await expect(lost.read("src/content/posts/a.md")).rejects.toMatchObject({
         status: 404,
       });
+      // Nor one it only knows from the cache, as our own commits are.
+      const cached = new MemoryCache();
+      await cached.set(`gh:o/r:commit:${head}`, rootTree);
+      const known = new GitHubSource({
+        owner: "o",
+        repo: "r",
+        branch: "main",
+        directory: "sites/blog",
+        token: "tok",
+        apiBase: `http://127.0.0.1:${port}`,
+        cache: cached,
+      });
+      await expect(known.list("")).rejects.toMatchObject({ status: 404 });
     } finally {
       head = saved;
     }
