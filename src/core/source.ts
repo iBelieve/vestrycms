@@ -47,6 +47,13 @@ export interface CommitOptions {
   author?: { name: string; email: string };
   /** Required for optimistic concurrency: the head the client last saw. */
   expectedHead?: string;
+  /**
+   * False for a save that takes away something other files may refer to
+   * (a list entry renamed or deleted): if someone else pushed meanwhile,
+   * which may have added such a reference, it is a conflict rather than
+   * committed again on top. A save that deletes a file never is.
+   */
+  rebase?: boolean;
 }
 
 export interface SourceInfo {

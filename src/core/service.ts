@@ -364,6 +364,8 @@ export class ContentService {
     ];
     const action = isNew ? "Create" : renamedFrom ? "Rename" : "Update";
     const commit = await this.source.commit(changes, {
+      // A push meanwhile may refer to the old id.
+      ...(renamedFrom && { rebase: false }),
       message: this.commitMessage(
         col,
         action,
@@ -480,6 +482,8 @@ export class ContentService {
     ];
     const action = isNew ? "Create" : renamedFrom ? "Rename" : "Update";
     const commit = await this.source.commit(changes, {
+      // A push meanwhile may refer to the old id.
+      ...(renamedFrom && { rebase: false }),
       message: this.commitMessage(
         col,
         action,
@@ -693,7 +697,11 @@ export class ContentService {
         throw new SourceError("Entry not found", 404, "not_found");
       const commit = await this.source.commit(
         [{ path: pattern.prefix, content: serializeEntryList(format, next) }],
-        { message: this.commitMessage(col, "Delete", slug, slug, key) },
+        {
+          message: this.commitMessage(col, "Delete", slug, slug, key),
+          // A push meanwhile may refer to the deleted entry.
+          rebase: false,
+        },
       );
       return { commit: commit.sha };
     }

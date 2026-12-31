@@ -54,7 +54,7 @@ while Vestry is below 1.0, a minor version may change behaviour.
   the meantime, as long as that push left the saved files alone: it is
   committed again on top of the new head. A push that changed one of the
   files is still a conflict, as is any push under a save that deletes or
-  renames a file. This matters most in a monorepo, where
+  renames an entry. This matters most in a monorepo, where
   other projects push often.
 - **A collection without a `sort` lists its entries A to Z by title.** They
   used to be in reverse order of their slugs. Entries whose slug, or a

@@ -286,10 +286,13 @@ export class GitHubSource implements ContentSource {
         `/repos/${this.repoPath}/git/trees/${treeish}?recursive=1`,
       ));
     } catch (e) {
-      // The commit exists (it is the branch head), so the folder doesn't
-      // yet: the site has no files.
-      if (dir && e instanceof SourceError && e.status === 404) return [];
-      throw e;
+      if (!(dir && e instanceof SourceError && e.status === 404)) throw e;
+      // GitHub answers 404 both for a folder the commit doesn't have and for
+      // a commit it can't find (yet). Only the first means the site has no
+      // files: taking the second for it would let a save overwrite a list
+      // file it read as missing. Looking the commit up throws for that one.
+      await this.#treeShaForCommit(commitSha);
+      return [];
     }
     if (data.truncated) {
       throw new SourceError(
@@ -360,7 +363,9 @@ export class GitHubSource implements ContentSource {
         return { sha: commit.sha, url: commit.url };
       }
       const latest =
-        attempt < COMMIT_ATTEMPTS && changes.every((c) => !("delete" in c))
+        attempt < COMMIT_ATTEMPTS &&
+        options.rebase !== false &&
+        changes.every((c) => !("delete" in c))
           ? await this.#rebaseOnto(branch, head, changes)
           : null;
       if (!latest)
@@ -470,9 +475,10 @@ export class GitHubSource implements ContentSource {
    * none of the files we change differ between the head we built on and
    * the new one (in a monorepo, usually another project's push), the save
    * goes on top of it. Null when one of them changed, which is a conflict.
-   * A save that deletes a file (a rename, a deletion) is never moved: the
-   * push may have added a reference to it, which the save would leave
-   * dangling, so `commit` reports the conflict instead.
+   * A save that deletes a file (a rename, a deletion), or that says
+   * `rebase: false`, is never moved: the push may have added a reference
+   * to what it takes away, which the save would leave dangling, so
+   * `commit` reports the conflict instead.
    * The head is read afresh and not cached (see `#moveBranch`).
    */
   async #rebaseOnto(

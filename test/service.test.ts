@@ -2,7 +2,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { collection, defineConfig, fields } from "../src/config/index.js";
 import { ContentService } from "../src/core/service.js";
 import { LocalSource } from "../src/core/sources/local.js";
@@ -768,5 +768,34 @@ describe("renaming a list entry", () => {
       data: { id: "ostia", title: "Ostia Antica", near: ["roma"] },
     });
     expect(await read("src/content/trips/spring.md")).toContain("to: roma");
+  });
+});
+
+describe("saves that someone else's push could leave dangling", () => {
+  it("ask not to be committed on top of it: a list entry's rename and delete", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "vestry-service-rebase-"));
+    try {
+      await mkdir(path.join(dir, "src/data"), { recursive: true });
+      await writeFile(
+        path.join(dir, "src/data/links.yaml"),
+        "- id: a\n  title: A\n- id: b\n  title: B\n",
+      );
+      const source = new LocalSource(dir);
+      const commit = vi.spyOn(source, "commit");
+      const svc = new ContentService(config, source, {
+        builtAt: "",
+        files: {},
+      });
+      await svc.saveEntry("links", "a", { data: { id: "a", title: "A!" } });
+      await svc.saveEntry("links", "a", { data: { id: "c", title: "A!" } });
+      await svc.deleteEntry("links", "b");
+      expect(commit.mock.calls.map(([, o]) => o.rebase)).toEqual([
+        undefined,
+        false,
+        false,
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

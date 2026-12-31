@@ -49,8 +49,11 @@ const server = createServer(async (req, res) => {
   requested.push(`${req.method} ${p}`);
   if (req.method === "GET" && p === "/git/ref/heads/main")
     return json(200, { object: { sha: head } });
-  if (req.method === "GET" && p.startsWith("/git/commits/"))
-    return json(200, { tree: { sha: commits.get(p.slice(13))!.tree } });
+  if (req.method === "GET" && p.startsWith("/git/commits/")) {
+    const commit = commits.get(p.slice(13));
+    if (!commit) return json(404, { message: "Not Found" });
+    return json(200, { tree: { sha: commit.tree } });
+  }
   if (req.method === "GET" && p.startsWith("/git/trees/")) {
     // `<commit>:<folder>` is the folder's tree, its paths relative to it.
     const [id, folder] = p.slice(11).split(":");
@@ -227,6 +230,20 @@ describe("GitHubSource in a folder of the repository", () => {
     ).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("reports a conflict for a save that asks not to be moved onto a push", async () => {
+    await blog.head();
+    push("sites/shop/src/content/posts/d.md", "# Elsewhere\n");
+    await expect(
+      blog.commit(
+        [{ path: "src/content/posts/a.md", content: "# Renamed\n" }],
+        {
+          message: "Rename in list",
+          rebase: false,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "conflict" });
+  });
+
   it("says which folder it edits, and links to it", () => {
     expect(blog.info()).toEqual({
       kind: "github",
@@ -234,5 +251,28 @@ describe("GitHubSource in a folder of the repository", () => {
       branch: "main",
       url: "https://github.com/o/r/tree/main/sites/blog",
     });
+  });
+
+  it("doesn't take a commit GitHub can't find for a missing folder", async () => {
+    const saved = head;
+    // The branch names a commit that GitHub doesn't have yet.
+    head = sha("cc");
+    try {
+      const lost = new GitHubSource({
+        owner: "o",
+        repo: "r",
+        branch: "main",
+        directory: "sites/blog",
+        token: "tok",
+        apiBase: `http://127.0.0.1:${port}`,
+        cache: new MemoryCache(),
+      });
+      await expect(lost.list("")).rejects.toMatchObject({ status: 404 });
+      await expect(lost.read("src/content/posts/a.md")).rejects.toMatchObject({
+        status: 404,
+      });
+    } finally {
+      head = saved;
+    }
   });
 });
