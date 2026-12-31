@@ -554,18 +554,21 @@ In a [monorepo](#a-site-in-a-monorepo) the formatter is often set up once,
 at the top. Vestry looks from the site's folder up to the top of its git
 checkout: the formatter is the one the nearest folder sets up (by the rules
 above), and it runs from the nearest folder with its config, else the
-nearest whose `package.json` lists it. Its config, `.prettierignore` and
-`.editorconfig` are read there, and their patterns match a site's file by
-its path from there (`sites/blog/src/content/…`). The site's own
-`.prettierignore`, if it has one, is honoured too, by the site's paths.
-Outside git, only the project's root counts.
+nearest whose `package.json` lists it. Its config and `.prettierignore`
+are read there, and their patterns match a site's file by its path from
+there (`sites/blog/src/content/…`). The site's own `.prettierignore`, if it
+has one, is honoured too, by the site's paths. As Oxfmt does, the
+`.editorconfig` is the nearest from that folder up, so a site formatted
+from its own folder still gets the repository's, its sections matching
+from the repository's top (`[web/notes/*.md]`). Outside git, only the
+project's root counts.
 
 Oxfmt formats JavaScript and TypeScript itself, but Markdown, MDX, YAML and
 the rest of what Vestry saves with the Prettier it bundles, given the
 options from its config. Oxfmt can't run in a browser, so Vestry does the
 same with its own Prettier: it reads the root config's options,
 `overrides` and `associations`, fills in what they leave unset from the
-root `.editorconfig` (line endings, indentation, line length, the final
+`.editorconfig` (line endings, indentation, line length, the final
 newline) and Oxfmt's defaults (a print width of 100), and keeps only the
 options Prettier shares, and `insertFinalNewline`. Other options of Oxfmt's
 own, such as `sortImports`, are not applied; nested configs in

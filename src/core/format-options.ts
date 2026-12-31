@@ -27,6 +27,11 @@ export interface FormatSettings {
   options: FormatOptions;
   overrides: FormatRule[];
   editorconfig: EditorconfigSection[];
+  /**
+   * When the `.editorconfig` is in a folder above the formatter's: the path
+   * from it to the formatter's folder, since its globs match from there.
+   */
+  editorconfigPrefix?: string;
 }
 
 /**
@@ -46,8 +51,12 @@ export function optionsFor(
       !globMatcher(rule.excludeFiles ?? [])(filepath)
     )
       Object.assign(set, rule.options);
+  const prefix = settings.editorconfigPrefix;
   const editorconfig = editorconfigOptions(
-    editorconfigFor(filepath, settings.editorconfig),
+    editorconfigFor(
+      prefix ? `${prefix}/${filepath}` : filepath,
+      settings.editorconfig,
+    ),
   );
   return { ...settings.defaults, ...editorconfig, ...set };
 }

@@ -25,7 +25,8 @@ while Vestry is below 1.0, a minor version may change behaviour.
   the folder, plus others only where they built the site. A formatter set
   up at the top of the repository (its config, `.prettierignore` and
   `.editorconfig`) is found and applied to the site's files by their path
-  from there.
+  from there, and a site formatted from its own folder still gets the
+  repository's `.editorconfig`, as Oxfmt does.
 - **Mixed blocks.** `fields.blocks` is a list whose items are of different
   kinds, such as the sections of a page, each with its own fields. The
   editor picks the kind from a menu, and an item is stored flat with its
