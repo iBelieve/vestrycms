@@ -6,9 +6,10 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import {
-  BrowserRouter,
+  createBrowserRouter,
   Navigate,
   Route,
+  RouterProvider,
   Routes,
   useLocation,
 } from "react-router";
@@ -46,12 +47,20 @@ export function App({ basePath, name }: { basePath: string; name: string }) {
     });
     return client;
   }, []);
+  // A data router, for `useBlocker` (the entry editor asks before a link
+  // leaves unsaved changes); the routes themselves stay in `Root`.
+  const router = useMemo(
+    () =>
+      createBrowserRouter(
+        [{ path: "*", element: <Root basePath={basePath} name={name} /> }],
+        { basename: basePath },
+      ),
+    [basePath, name],
+  );
   return (
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <BrowserRouter basename={basePath}>
-          <Root basePath={basePath} name={name} />
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </ToastProvider>
     </QueryClientProvider>
   );

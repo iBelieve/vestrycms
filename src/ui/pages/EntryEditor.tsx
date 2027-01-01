@@ -16,7 +16,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { useNavigate, useParams } from "react-router";
+import {
+  NavigationType,
+  useBlocker,
+  useNavigate,
+  useParams,
+} from "react-router";
 import type {
   CollectionConfig,
   EditorSection,
@@ -280,7 +285,7 @@ function LoadError({
 /** The editor itself, for an entry that is loaded (or new). */
 function EntryForm(props: EntryFormProps) {
   const form = useEntryForm(props);
-  const { display, saving, remove } = form;
+  const { display, saving, remove, leaving } = form;
   return (
     <>
       <EntryTopBar form={form} />
@@ -309,6 +314,16 @@ function EntryForm(props: EntryFormProps) {
             saving.setRenameReferences(null);
             saving.save.mutate();
           }}
+        />
+      )}
+      {leaving.state === "blocked" && (
+        <ConfirmDialog
+          title="Leave without saving?"
+          message="Your changes to this entry haven't been saved. If you leave now, they'll be lost."
+          confirmLabel="Leave"
+          danger
+          onCancel={() => leaving.reset()}
+          onConfirm={() => leaving.proceed()}
         />
       )}
       {form.confirmDelete && (
@@ -381,7 +396,7 @@ function useEntryForm(props: EntryFormProps) {
 
   // Ask before leaving the page with anything unsaved, a rename included.
   const unsaved = doc.dirty || slugs.renaming;
-  useLeaveWarning(unsaved);
+  const leaving = useLeaveWarning(unsaved);
 
   const filePath = entryFile(kind, col, pattern, slugs.finalSlug);
   // What the body was written for: its relative references follow the
@@ -425,6 +440,7 @@ function useEntryForm(props: EntryFormProps) {
     pattern,
     slugs,
     unsaved,
+    leaving,
     filePath,
     openedFile,
     saving,
@@ -928,8 +944,50 @@ function useSlug({
 }
 type Slugs = ReturnType<typeof useSlug>;
 
-/** Asks before the page is left while `unsaved`. */
+/**
+ * Passed as a navigation's `state` by the editor's own moves (to a saved
+ * entry's new address, which takes what changed while it saved, or away
+ * from a deleted entry), which have nothing to ask about.
+ */
+const EDITOR_MOVE = { editorMove: true };
+
+/**
+ * Whether the editor is still open, read as a save or delete finishes: one
+ * left while it ran has nowhere to move, and must not take the page now
+ * open, or that page's own unsaved changes, away.
+ */
+function useStillOpen() {
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  return open;
+}
+
+/**
+ * Asks before the page is left while `unsaved`: the browser asks when the
+ * tab is closed or reloaded, and the returned blocker, shown as a dialog,
+ * when a link in the panel, or Back, would leave the entry.
+ */
 function useLeaveWarning(unsaved: boolean) {
+  const blocker = useBlocker(
+    ({ currentLocation: from, nextLocation: to, historyAction }) =>
+      unsaved &&
+      // Back and Forward bring back the state an entry was opened with, an
+      // editor move's included, so only a move made now goes unasked.
+      (historyAction === NavigationType.Pop ||
+        (to.state as typeof EDITOR_MOVE | null)?.editorMove !== true) &&
+      (from.pathname !== to.pathname || from.search !== to.search),
+  );
+  // Saved while the dialog was open: nothing is left to ask about, so go
+  // where the click asked to.
+  const { state, proceed } = blocker;
+  useEffect(() => {
+    if (state === "blocked" && !unsaved) proceed?.();
+  }, [state, proceed, unsaved]);
   useEffect(() => {
     if (!unsaved) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -938,6 +996,7 @@ function useLeaveWarning(unsaved: boolean) {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [unsaved]);
+  return blocker;
 }
 
 /**
@@ -977,6 +1036,7 @@ function useSave({
 }) {
   const { api, client, config } = useVestry();
   const navigate = useNavigate();
+  const open = useStillOpen();
   const toast = useToast();
   const qc = useQueryClient();
   const { finalSlug, renaming } = slugs;
@@ -1040,6 +1100,8 @@ function useSave({
       if (!isNew)
         qc.removeQueries({ queryKey: ["entry", collectionKey, slug] });
       qc.removeQueries({ queryKey: ["entry", collectionKey, res.slug] });
+      // Left while it saved: no editor to move, and no draft to hand on.
+      if (!open.current) return;
       const draft = doc.leftover(res.sent, slugs.latestTyped());
       // Its references to itself follow the rename, as the saved ones did.
       if (draft?.data && !isNew)
@@ -1064,7 +1126,10 @@ function useSave({
           res.data,
         ),
       };
-      void navigate(entryHref(collectionKey, res.slug), { replace: true });
+      void navigate(entryHref(collectionKey, res.slug), {
+        replace: true,
+        state: EDITOR_MOVE,
+      });
     },
     onError: (e) => toast("error", saveErrorMessage(e, Boolean(slugs.dateKey))),
   });
@@ -1100,6 +1165,7 @@ function useSave({
 function useRemove(collectionKey: string, slug: string | null) {
   const { api } = useVestry();
   const navigate = useNavigate();
+  const open = useStillOpen();
   const toast = useToast();
   const qc = useQueryClient();
   return useMutation({
@@ -1109,7 +1175,12 @@ function useRemove(collectionKey: string, slug: string | null) {
       void qc.invalidateQueries({ queryKey: ["entries", collectionKey] });
       // Not to be opened again from the cache.
       qc.removeQueries({ queryKey: ["entry", collectionKey, slug] });
-      void navigate(`/collections/${collectionKey}`);
+      // In place of the entry, which Back would find gone.
+      if (open.current)
+        void navigate(`/collections/${collectionKey}`, {
+          replace: true,
+          state: EDITOR_MOVE,
+        });
     },
     onError: (e) => toast("error", e.message),
   });
