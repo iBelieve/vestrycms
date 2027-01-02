@@ -46,9 +46,9 @@ main consumer; keep it free of site-specific code.
   applies the safe fixes. Disable a rule on one line with
   `// oxlint-disable-next-line <rule> -- why`, as in `Login.tsx`. `tsc` stays
   the type check (`pnpm typecheck`).
-- `pnpm fallow` (Fallow's `dead-code`) fails on unused files, exports and
-  dependencies, and on import cycles. Remove what is really unused, or record a
-  deliberate exception in `.fallowrc.json` or with a
+- `pnpm fallow` (Fallow's `dead-code` and `architecture`) fails on unused files,
+  exports and dependencies, and on import cycles. Remove what is really unused,
+  or record a deliberate exception in `.fallowrc.json` or with a
   `// fallow-ignore-next-line <rule>` comment that says why (see the
   recursive field rendering in `TreeInput.tsx`).
 - `pnpm test` runs Vitest over `test/**/*.test.{ts,tsx}`; `pnpm test:watch`

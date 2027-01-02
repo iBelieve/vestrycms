@@ -69,7 +69,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "oxlint",
-    "fallow": "fallow dead-code",
+    "fallow": "fallow dead-code && fallow architecture",
     "check:deps": "latest-or-bust",
     "health": "fallow health --complexity --coverage coverage",
     "prepack": "node scripts/build.mjs"
@@ -126,7 +126,7 @@
     "@types/react-dom": "^19.1.0",
     "@vitest/coverage-v8": "^5.1.0",
     "astro": "^7.4.3",
-    "fallow": "^3.41.0",
+    "fallow": "^4.0.1",
     "fast-check": "^5.0.1",
     "jsdom": "^31.0.0",
     "latest-or-bust": "^0.4.0",
