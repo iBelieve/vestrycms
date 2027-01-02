@@ -7,17 +7,22 @@ import { createApi } from "../core/api.js";
 
 export const prerender = false;
 
-function readEnv(key: string): string | undefined {
-  // Cloudflare (nodejs_compat populates process.env), Node adapters, and
-  // anything else that exposes a process.env object.
-  const fromProcess = (
+/**
+ * Cloudflare (nodejs_compat populates process.env), Node adapters, and
+ * anything else that exposes a process.env object.
+ */
+function processEnv(key: string): string | undefined {
+  return (
     globalThis as { process?: { env?: Record<string, string | undefined> } }
   ).process?.env?.[key];
-  if (fromProcess !== undefined) return fromProcess;
-  const fromMeta = (
-    import.meta as unknown as { env?: Record<string, string | undefined> }
-  ).env?.[key];
-  return fromMeta;
+}
+
+function readEnv(key: string): string | undefined {
+  return (
+    processEnv(key) ??
+    (import.meta as unknown as { env?: Record<string, string | undefined> })
+      .env?.[key]
+  );
 }
 
 const api = createApi({ config, index, basePath, env: readEnv });

@@ -447,14 +447,7 @@ export class ContentService {
     const path = entryPath(pattern, finalSlug);
     const renamedFrom =
       !isNew && finalSlug !== slug ? entryPath(pattern, slug) : null;
-    if (renamedFrom) refuseRename(col, slug!);
-    if (isNew || renamedFrom) refuseReserved(col, finalSlug);
-    const exists = await this.checkSaveTarget(save, path, renamedFrom);
-    // Saved under a slug that has no file yet, the entry is created there.
-    if (!isNew && !exists) {
-      refuseCreate(col);
-      refuseReserved(col, finalSlug);
-    }
+    await this.refuseSave(save, finalSlug, path, renamedFrom);
     // An entry that refers to itself follows its own rename. (A file composed
     // by the client, `raw`, has had the same done to it there.)
     const data = renamedFrom
@@ -499,6 +492,25 @@ export class ContentService {
       commit: commit.sha,
       path,
     };
+  }
+
+  /** Refuse a save that the collection or the files already there don't allow. */
+  private async refuseSave(
+    save: EntrySave,
+    finalSlug: string,
+    path: string,
+    renamedFrom: string | null,
+  ): Promise<void> {
+    const { col, slug } = save;
+    const isNew = slug === null;
+    if (renamedFrom) refuseRename(col, slug!);
+    if (isNew || renamedFrom) refuseReserved(col, finalSlug);
+    const exists = await this.checkSaveTarget(save, path, renamedFrom);
+    // Saved under a slug that has no file yet, the entry is created there.
+    if (!isNew && !exists) {
+      refuseCreate(col);
+      refuseReserved(col, finalSlug);
+    }
   }
 
   /**

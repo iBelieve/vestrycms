@@ -1045,8 +1045,9 @@ why each one that is off is off. The type information comes from
 [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the TypeScript
 compiler.
 
-`pnpm fallow` runs [Fallow](https://fallow.tools/docs/)'s dead-code check,
-which CI enforces; `.fallowrc.json` holds its exceptions.
+`pnpm fallow` runs [Fallow](https://fallow.tools/docs/)'s dead-code and
+architecture (import cycles) checks, which CI enforces; `.fallowrc.json` holds
+their exceptions.
 
 `pnpm health` fails on any function over Fallow's complexity limits:
 cyclomatic complexity 20, cognitive complexity 15, or a CRAP score
@@ -1054,7 +1055,7 @@ cyclomatic complexity 20, cognitive complexity 15, or a CRAP score
 coverage that `pnpm test:coverage` writes to `coverage/`. There is no
 baseline: fix a finding by splitting the function (in the control panel,
 usually into smaller components or hooks) or, for CRAP, by testing it.
-`npx fallow dupes` reports duplication and is not enforced.
+`npx fallow duplication` reports duplication and is not enforced.
 
 To work on Vestry against a site, run `pnpm dev` here (an initial build, then
 `tsc --watch`) and link the package from the site:
